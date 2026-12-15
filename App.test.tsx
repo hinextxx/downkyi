@@ -1,0 +1,107 @@
+import { expect, open, test } from "nsh/test";
+
+test("opens the persisted task workspace and handles invalid content", async () => {
+  const app = await open("./App.tsx", { platform: "macos", width: 1100, height: 760 });
+  await app.waitFor("暂无下载任务");
+  await app.press("新建下载");
+  await app.type("id:content-address", "not-a-bilibili-link");
+  await app.press("解析内容");
+  await app.waitFor("支持 BV / av 号、视频、番剧和课程链接");
+  expect(app.texts()).toContain("新建下载");
+  await app.press("设置");
+  await app.waitFor("下载设置");
+  expect(app.texts()).toContain("默认保存目录");
+  expect(app.texts()).toContain("按视频标题创建文件夹，同一内容的分集存入同一文件夹");
+  expect(app.shows("label:自定义 FFmpeg（可选）")).toBe(false);
+  await app.press("保存设置");
+  await app.waitFor("已保存");
+});
+
+test("remembers a fixed appearance and resumes following system changes", async () => {
+  const entry = "./App.tsx";
+  const app = await open(entry, { platform: "macos", colorScheme: "light" });
+  await app.waitFor("暂无下载任务");
+  await app.press("设置");
+  const foreground = () => app.spanStyle("text:DownKyi").color;
+  const light = foreground();
+  await app.press("role:radio[深色]");
+  await app.waitUntil(() => foreground() !== light);
+  const dark = foreground();
+  await app.setColorScheme("dark");
+  await app.press("role:radio[浅色]");
+  await app.waitUntil(() => foreground() === light);
+  await app.press("role:radio[跟随系统]");
+  await app.waitUntil(() => foreground() === dark);
+  await app.setColorScheme("light");
+  await app.waitUntil(() => foreground() === light);
+  await app.press("role:radio[深色]");
+  await app.press("下载任务");
+  await app.waitFor("暂无下载任务");
+  expect(foreground()).toBe(dark);
+  app.dispose();
+
+  const reopened = await open(entry, { platform: "macos", colorScheme: "light" });
+  await reopened.waitFor("暂无下载任务");
+  expect(reopened.spanStyle("text:DownKyi").color).toBe(dark);
+  await reopened.press("设置");
+  await reopened.press("role:radio[跟随系统]");
+  await reopened.waitUntil(() => reopened.spanStyle("text:DownKyi").color === light);
+}, 20000);
+
+test("navigates the sidebar as one keyboard group with arrows, Home and End", async () => {
+  const app = await open("./App.tsx", { platform: "macos", width: 840, height: 600, colorScheme: "dark", reducedMotion: true });
+  await app.waitFor("暂无下载任务");
+  expect(app.count("role:tablist")).toBe(1);
+  await app.keyboard.press("tab");
+  await app.keyboard.press("down");
+  await app.waitFor("id:content-address");
+  await app.keyboard.press("tab");
+  // Tab leaves the entire sidebar; Shift-Tab returns to its selected item.
+  await app.keyboard.press("shift+tab");
+  await app.keyboard.press("end");
+  await app.waitFor("下载设置");
+  await app.keyboard.press("up");
+  await app.waitFor("尚未登录");
+  await app.keyboard.press("down");
+  await app.waitFor("下载设置");
+  await app.keyboard.press("down");
+  await app.waitFor("暂无下载任务");
+  await app.keyboard.press("end");
+  await app.waitFor("下载设置");
+  await app.keyboard.press("home");
+  await app.waitFor("暂无下载任务");
+});
+
+test("validates concurrency and persists independent MP4 cover and fallback settings", async () => {
+  const openSettings = async () => {
+    const app = await open("./App.tsx", { platform: "macos", width: 840, height: 600 });
+    await app.waitFor("暂无下载任务");
+    await app.press("设置");
+    await app.waitFor("下载设置");
+    return app;
+  };
+  const cover = "role:checkbox[下载封面时也将 JPEG 嵌入 MP4 视频]";
+  const quality = "role:checkbox[所选画质或编码不可用时自动使用最高可用画质]";
+  const count = "label:同时下载任务数（1–16，重启后生效）";
+  const app = await openSettings();
+  expect(app.accessibility(cover)?.checked).toBe("true");
+  expect(app.accessibility(quality)?.checked).toBe("false");
+  await app.press(cover);
+  await app.press(quality);
+  await app.clear(count);
+  await app.type(count, "1.5");
+  await app.press("保存设置");
+  await app.waitFor("同时下载任务数必须是 1 至 16 的整数");
+  await app.clear(count);
+  await app.type(count, "3");
+  await app.press("保存设置");
+  await app.waitFor("已保存");
+  app.dispose();
+  const reopened = await openSettings();
+  expect(reopened.accessibility(cover)?.checked).toBe("false");
+  expect(reopened.accessibility(quality)?.checked).toBe("true");
+  await reopened.press(cover);
+  await reopened.press(quality);
+  await reopened.press("保存设置");
+  await reopened.waitFor("已保存");
+}, 20000);

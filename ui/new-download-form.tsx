@@ -1,0 +1,223 @@
+import { Text, View, signal } from "nsh";
+import type { ContentView, PreparedView, Selection } from "downkyi/native";
+import { Action, Check, ErrorMessage, Field, Section } from "./controls";
+import { EpisodeSettings, type EpisodePlan } from "./episode-settings";
+
+export interface DownloadApi {
+  resolve(input: string): Promise<ContentView>;
+  prepare(id: string, selection: Selection): Promise<PreparedView>;
+  enqueue(id: string, selection: Selection, quality: number, codec: number): Promise<string>;
+}
+type Pending = {
+  id: string; title: string; request: Selection; quality: number; codec: number; reason: string; changed: boolean;
+};
+type Availability = { cache: Map<string, PreparedView>; inflight: Set<string>; failures: Map<string, string> };
+const noMedia: PreparedView = { qualities: [], audioAvailable: false, transport: "none" };
+const errorText = (cause: unknown) => String(cause).replace(/^Error: /, "");
+
+/** Keep one draft outside the routed screen when it should survive navigation. */
+export function createDownloadDraft() {
+  return {
+    address: signal(""), content: signal<ContentView | null>(null), rows: signal<EpisodePlan[]>([]), selected: signal(new Set<string>()),
+    stage: signal<"idle" | "resolving" | "enqueueing">("idle"), notice: signal(""), failure: signal(""),
+    video: signal(true), audio: signal(true), cover: signal(false), subtitle: signal(false), danmaku: signal(false),
+    preparing: signal(0), pending: signal<Pending[]>([]), queue: Promise.resolve(),
+    generation: 0, session: null as Availability | null, active: 0,
+  };
+}
+type DownloadDraft = ReturnType<typeof createDownloadDraft>;
+
+// The queue lives across tab changes. Each batch captures its own page keys and selection.
+function dispatch(draft: DownloadDraft, api: DownloadApi, items: Pending[], useBest: boolean, refresh?: () => Promise<void>) {
+  const ids = new Set(items.map((item) => item.id));
+  draft.pending.update((old) => old.filter((item) => !ids.has(item.id)));
+  draft.preparing.update((n) => n + items.length);
+  const run = draft.queue.then(async () => {
+    const added = new Set<string>(), failed: string[] = [];
+    for (const item of items) {
+      try {
+        const best = useBest ? (await api.prepare(item.id, item.request)).qualities[0] : null;
+        if (useBest && !best) throw new Error("没有可下载视频");
+        await api.enqueue(item.id, item.request, best?.id ?? item.quality, best?.codec ?? item.codec);
+        added.add(item.id);
+      } catch (cause) {
+        const reason = errorText(cause);
+        const changed = reason.includes("所选画质") && reason.includes("不可用");
+        draft.pending.update((old) => [...old, { ...item, reason, changed }]);
+        failed.push(item.title + "：" + reason);
+      } finally {
+        draft.preparing.update((n) => n - 1);
+      }
+    }
+    try { await refresh?.(); } catch (cause) { failed.push(errorText(cause)); }
+    return { added, failed };
+  });
+  draft.queue = run.then(() => {}, () => {});
+  return run;
+}
+
+export function PendingDownloads(props: { draft: DownloadDraft; api: DownloadApi; refresh?: () => Promise<void> }) {
+  const draft = props.draft;
+  const first = () => draft.pending()[0];
+  const same = () => draft.pending().filter((item) => item.changed === first()?.changed);
+  function retry(all: boolean) {
+    const items = all ? same() : draft.pending().slice(0, 1);
+    if (!items.length) return;
+    const token = draft.generation;
+    void dispatch(draft, props.api, items, items[0].changed, props.refresh).then(({ added, failed }) => {
+      if (draft.generation !== token) return;
+      draft.selected.update((old) => new Set([...old].filter((id) => !added.has(id))));
+      draft.notice.set("已加入 " + added.size + " 个任务");
+      draft.failure.set(failed.join("\n"));
+    });
+  }
+  return <If when={draft.preparing() || first()}>
+    <View class="border border-border rounded-(--radius) gap-2 p-3">
+      <If when={draft.preparing() > 0}><Text class="text-muted-foreground text-xs">正在后台加入 {draft.preparing()} 项任务</Text></If>
+      <If when={first()}>{(item) => <>
+        <Text class="text-foreground text-sm" style={{ numberOfLines: 2 }}>待确认 ({draft.pending().length}) · {item().title} · {item().reason}</Text>
+        <View class="flex-row gap-2 items-center">
+          <Action label={item().changed ? "使用最高可用画质" : "重试加入"} size="small" onPress={() => retry(false)} />
+          <If when={same().length > 1}>
+            <Action label={(item().changed ? "全部使用最高画质" : "全部重试加入") + " (" + same().length + ")"} size="small" onPress={() => retry(true)} />
+          </If>
+          <Action label="跳过" size="small" onPress={() => draft.pending.update((old) => old.slice(1))} />
+        </View>
+      </>}</If>
+    </View>
+  </If>;
+}
+
+/** One form for selection, quality, format and submission; availability loads automatically. */
+export function NewDownloadForm(props: { api: DownloadApi; draft?: DownloadDraft; onEnqueued?: () => Promise<void> }) {
+  // Draft identity is fixed for this surface; all editable fields below are signals.
+  const draft = props.draft ?? createDownloadDraft();
+  const selection = (): Selection => ({ video: draft.video(), audio: draft.audio(), cover: draft.cover(), subtitle: draft.subtitle(), danmaku: draft.danmaku() });
+  const hasMedia = () => draft.video() || draft.audio();
+  const hasOutput = () => Object.values(selection()).some(Boolean);
+  const selectedRows = () => draft.rows().filter((row) => draft.selected().has(row.id));
+  const pending = () => hasMedia() ? selectedRows().filter((row) => row.ready === false && !row.error).length : 0;
+  const unavailable = () => hasMedia() && selectedRows().some((row) => !!row.error);
+  const downloadDisabled = () => draft.stage() !== "idle" || !draft.selected().size || !hasOutput() || pending() > 0 || unavailable();
+
+  function updateRows() {
+    const session = draft.session;
+    if (!session) return;
+    draft.rows.update((rows) => rows.map((row) => {
+      const prepared = session.cache.get(row.id) ?? noMedia;
+      const chosen = prepared.qualities.find((q) => q.id === row.quality && q.codec === row.codec) ?? prepared.qualities[0];
+      const ready = !hasMedia() || session.cache.has(row.id);
+      const error = !hasMedia() ? "" : session.failures.get(row.id)
+        ?? (ready && draft.video() && !prepared.qualities.length ? "没有可下载视频" : ready && draft.audio() && !prepared.audioAvailable ? "没有可下载音频" : "");
+      const quality = chosen?.id ?? row.quality, codec = chosen?.codec ?? row.codec;
+      return row.prepared === prepared && row.ready === ready && row.error === error && row.quality === quality && row.codec === codec
+        ? row : { ...row, prepared, ready, error, quality, codec };
+    }));
+  }
+  function pump() {
+    const session = draft.session;
+    if (!session || !hasMedia() || draft.stage() === "enqueueing") return;
+    for (const row of selectedRows()) {
+      if (draft.active >= 3) break;
+      if (session.cache.has(row.id) || session.inflight.has(row.id) || session.failures.has(row.id)) continue;
+      session.inflight.add(row.id); draft.active += 1;
+      void load(row.id, session, selection());
+    }
+  }
+  async function load(id: string, session: Availability, request: Selection) {
+    try {
+      const prepared = await props.api.prepare(id, request);
+      if (draft.session === session) session.cache.set(id, prepared);
+    } catch (cause) {
+      if (draft.session === session) session.failures.set(id, errorText(cause));
+    } finally {
+      session.inflight.delete(id); draft.active -= 1;
+      if (draft.session === session) updateRows();
+      pump();
+    }
+  }
+  function clearFeedback() { draft.failure.set(""); draft.notice.set(""); }
+  function changeAddress(value: string) {
+    draft.address.set(value); draft.generation += 1; draft.session = null;
+    draft.content.set(null); draft.rows.set([]); draft.selected.set(new Set()); draft.stage.set("idle"); clearFeedback();
+  }
+  async function resolve() {
+    if (draft.stage() !== "idle") return;
+    const input = draft.address().trim();
+    if (!input) { draft.failure.set("请输入内容链接或 BV / av 号"); return; }
+    const token = ++draft.generation;
+    draft.stage.set("resolving"); draft.session = null; draft.content.set(null); draft.rows.set([]); draft.selected.set(new Set()); clearFeedback();
+    try {
+      const content = await props.api.resolve(input);
+      if (token !== draft.generation) return;
+      if (!content.pages.length) throw new Error("没有可下载分集");
+      draft.session = { cache: new Map(), inflight: new Set(), failures: new Map() };
+      draft.content.set(content); draft.selected.set(new Set(content.preferredId ? [content.preferredId] : content.pages.map((page) => page.id)));
+      draft.rows.set(content.pages.map((page) => ({ id: page.id, title: `${page.index}. ${page.title}`, prepared: noMedia, quality: 0, codec: 0, ready: false, error: "" })));
+      updateRows(); draft.stage.set("idle"); pump();
+    } catch (cause) { if (token === draft.generation) draft.failure.set(errorText(cause)); }
+    finally { if (token === draft.generation && draft.stage() === "resolving") draft.stage.set("idle"); }
+  }
+  function toggle(id: string, checked: boolean) {
+    if (draft.stage() !== "idle") return;
+    draft.selected.update((old) => { const next = new Set(old); if (checked) next.add(id); else next.delete(id); return next; });
+    clearFeedback(); pump();
+  }
+  function output(key: "video" | "audio" | "cover" | "subtitle" | "danmaku", value: boolean) {
+    if (draft.stage() !== "idle") return;
+    draft[key].set(value); clearFeedback(); updateRows(); pump();
+  }
+  function retry(id: string) {
+    if (draft.stage() !== "idle" || !draft.session) return;
+    draft.session.failures.delete(id); draft.session.cache.delete(id); clearFeedback(); updateRows(); pump();
+  }
+  async function enqueue() {
+    if (downloadDisabled()) return;
+    const token = draft.generation, request = selection();
+    const items = selectedRows().map((row) => ({
+      id: row.id, title: row.title, quality: row.quality, codec: row.codec, request, changed: false, reason: "",
+    }));
+    draft.stage.set("enqueueing"); clearFeedback();
+    try {
+      const { added, failed } = await dispatch(draft, props.api, items, false, props.onEnqueued);
+      if (draft.generation !== token) return;
+      draft.selected.update((old) => new Set([...old].filter((id) => !added.has(id))));
+      draft.notice.set("已加入 " + added.size + " 个任务");
+      draft.failure.set(failed.join("\n"));
+    } finally {
+      if (draft.generation === token) { draft.stage.set("idle"); pump(); }
+    }
+  }
+
+  return <View class="flex-1 min-h-0 gap-3">
+    <Section title="新建下载">
+      <View class="flex-row items-end gap-3">
+        <View class="flex-1"><Field label="内容地址" value={draft.address()} onChange={changeAddress}
+          placeholder="粘贴 Bilibili 链接、BV 或 av 号" onSubmit={() => { void resolve(); }} testID="content-address" /></View>
+        <Action label={draft.stage() === "resolving" ? "正在解析…" : "解析内容"} disabled={draft.stage() !== "idle"} onPress={() => { void resolve(); }} />
+      </View>
+    </Section>
+    <If when={draft.preparing() > 0}><Text class="text-muted-foreground text-xs">后台正在加入任务，可继续粘贴新地址。待确认项见下载任务。</Text></If>
+    <ErrorMessage text={draft.failure() || (draft.content() && !hasOutput() ? "至少选择一种下载内容" : "")} />
+    <If when={draft.notice()}><Text class="text-muted-foreground text-sm">{draft.notice()}</Text></If>
+    <If when={draft.content()}>{(content) => <>
+      <Text class="text-foreground font-semibold">{content().title}</Text>
+      <View class="flex-row gap-4 flex-wrap">
+        <Check label="视频" checked={draft.video()} disabled={draft.stage() !== "idle"} onChange={(value) => output("video", value)} />
+        <Check label="音频" checked={draft.audio()} disabled={draft.stage() !== "idle"} onChange={(value) => output("audio", value)} />
+        <Check label="封面" checked={draft.cover()} disabled={draft.stage() !== "idle"} onChange={(value) => output("cover", value)} />
+        <Check label="弹幕 XML / ASS" checked={draft.danmaku()} disabled={draft.stage() !== "idle"} onChange={(value) => output("danmaku", value)} />
+        <Check label="字幕（含可用 AI 字幕）" checked={draft.subtitle()} disabled={draft.stage() !== "idle"} onChange={(value) => output("subtitle", value)} />
+      </View>
+      <View class="flex-row gap-3 items-center">
+        <Check label="全选分集" checked={draft.selected().size === draft.rows().length} disabled={draft.stage() !== "idle"}
+          onChange={(checked) => { draft.selected.set(checked ? new Set(draft.rows().map((row) => row.id)) : new Set()); clearFeedback(); pump(); }} />
+        <Text class="text-muted-foreground text-sm">已选 {draft.selected().size} 项</Text>
+        <If when={pending() > 0}><Text class="text-muted-foreground text-xs">正在加载媒体选项（{draft.selected().size - pending()} / {draft.selected().size}）</Text></If>
+      </View>
+      <EpisodeSettings plans={draft.rows()} totalEpisodes={content().pages.length} selected={draft.selected()} video={draft.video()} disabled={draft.stage() !== "idle"}
+        onToggle={toggle} onRetry={retry} onChange={(rows) => draft.rows.set(rows)} />
+      <View class="flex-row gap-3"><Action label={draft.stage() === "enqueueing" ? "正在加入…" : `加入 ${draft.selected().size} 个下载任务`} primary disabled={downloadDisabled()} onPress={() => { void enqueue(); }} /></View>
+    </>}</If>
+  </View>;
+}

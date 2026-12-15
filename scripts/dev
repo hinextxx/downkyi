@@ -1,0 +1,87 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+repo_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+work_dir="${DOWNKYI_WORK_ROOT:-}"
+if [[ -z "$work_dir" ]]; then
+  if [[ -f "$repo_dir/.downkyi-work-root" ]]; then
+    # This is a path, never a shell script.
+    work_dir="$(cat "$repo_dir/.downkyi-work-root")"
+  else
+    work_dir="${XDG_DATA_HOME:-$HOME/.local/share}/downkyi-dev"
+  fi
+fi
+work_dir="${work_dir%/}"
+if [[ "$work_dir" != /* || "$work_dir" == / || "$work_dir" == *$'\n'* ]]; then
+  echo 'Set DOWNKYI_WORK_ROOT or .downkyi-work-root to an absolute directory path.' >&2
+  exit 1
+fi
+if [[ "${1:-}" == root ]]; then printf '%s\n' "$work_dir"; exit 0; fi
+export DOWNKYI_WORK_ROOT="$work_dir"
+export CARGO_HOME="$work_dir/cache/cargo"
+export CARGO_TARGET_DIR="$work_dir/build/cargo"
+export CARGO_PROFILE_DEV_DEBUG="${DOWNKYI_DEBUG_INFO:-1}"
+export CARGO_INCREMENTAL=0
+export NSH_CACHE="$work_dir/cache/nsh"
+export XDG_CACHE_HOME="$work_dir/cache"
+export CLANG_MODULE_CACHE_PATH="$work_dir/cache/clang"
+export SWIFT_MODULE_CACHE_PATH="$work_dir/cache/swift"
+export TMPDIR="$work_dir/tmp"
+export DOWNKYI_DATA_DIR="$work_dir/debug/data"
+export DOWNKYI_OUTPUT_DIR="$work_dir/debug/downloads"
+export DOWNKYI_DEV_MEDIA_DIR="$work_dir/tools/ffmpeg/bin"
+mkdir -p "$CARGO_HOME" "$CARGO_TARGET_DIR" "$NSH_CACHE" "$TMPDIR" \
+  "$DOWNKYI_DATA_DIR" "$DOWNKYI_OUTPUT_DIR" "$work_dir/debug/logs"
+
+cd "$repo_dir"
+link_nsh_workspace() {
+  local link="$1" destination="$2"
+  if [[ -L "$link" ]]; then
+    if [[ "$(readlink "$link")" != "$destination" ]]; then
+      echo "$link points to another workspace. Check ./scripts/dev root before changing the link." >&2
+      exit 1
+    fi
+    mkdir -p "$destination"
+    return
+  fi
+  if [[ -e "$link" ]]; then
+    if [[ ! -d "$link" || -e "$destination" || -L "$destination" ]]; then
+      echo "Cannot move $link to $destination without replacing files." >&2
+      exit 1
+    fi
+    mv "$link" "$destination"
+  else
+    mkdir -p "$destination"
+  fi
+  ln -s "$destination" "$link"
+}
+link_nsh_workspace .nsh "$work_dir/build/nsh"
+if [[ -d tests/fixtures ]]; then
+  link_nsh_workspace tests/fixtures/.nsh "$work_dir/build/nsh-fixtures"
+fi
+
+case "${1:-check}" in
+  check) shift || true; exec nsh check "$@" ;;
+  build) shift; exec nsh build --out "$work_dir/build/bundle" "$@" ;;
+  test)
+    shift
+    export DOWNKYI_DATA_DIR="$(mktemp -d "$TMPDIR/ui-test.XXXXXX")"
+    test_path="$repo_dir"
+    if [[ $# -gt 0 && "$1" != -* ]]; then test_path="$1"; shift; fi
+    if [[ -f "$test_path" ]]; then exec nsh test "$test_path" "$@"; fi
+    if [[ ! -d "$test_path" ]]; then echo "Test path does not exist: $test_path" >&2; exit 1; fi
+    # A directory passed to NSH also runs cargo test. Select UI files explicitly.
+    test_files=()
+    while IFS= read -r -d '' test_file; do test_files+=("$test_file"); done < <(
+      find "$test_path" -type d \( -name .nsh -o -name target -o -name .git \) -prune -o \
+        -type f \( -name '*.test.ts' -o -name '*.test.tsx' \) -print0
+    )
+    if [[ ${#test_files[@]} -eq 0 ]]; then echo "No UI test files found: $test_path" >&2; exit 1; fi
+    for test_file in "${test_files[@]}"; do nsh test "$test_file" "$@"; done
+    ;;
+  run) shift; nsh run --target macos "$@" 2>&1 | tee "$work_dir/debug/logs/nsh-run.log" ;;
+  package) shift; exec "$repo_dir/scripts/package" "$@" ;;
+  app) shift; export DOWNKYI_DATA_DIR="$work_dir/debug/package-data"; export DOWNKYI_OUTPUT_DIR="$work_dir/debug/package-downloads"; exec "$work_dir/build/package/DownKyi.app/Contents/MacOS/DownKyi" "$@" ;;
+  cargo) shift; exec cargo "$@" ;;
+  *) echo 'Usage: scripts/dev {root|check|build|test|run|package|app|cargo} [args...]' >&2; exit 2 ;;
+esac

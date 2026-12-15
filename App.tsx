@@ -1,0 +1,73 @@
+import { cleanup, keymap, mount, signal, Text, View } from "nsh";
+import { Application, Menu, currentWindow, isAvailable } from "nsh/desktop";
+import { Action, ErrorMessage, Navigation, NavItem } from "./ui/controls";
+import { backend, error, ready, refresh, snapshot } from "./ui/state";
+import { NewDownload, draft } from "./ui/new-download";
+import { TasksPage } from "./ui/tasks";
+import { SettingsPage } from "./ui/settings";
+import { AccountPage } from "./ui/account";
+import { flushAppearance, restoreAppearance } from "./ui/appearance";
+
+function App() {
+  const page = signal("tasks"); let disposed = false; let refreshing = false; let quitting = false;
+  async function initialize() {
+    error.set("");
+    try {
+      const initial = await backend.initialize();
+      if (disposed) return;
+      await restoreAppearance();
+      if (!disposed) { snapshot.set(initial); ready.set(true); }
+    }
+    catch (cause) { if (!disposed) error.set(String(cause)); }
+  }
+  async function quit() {
+    if (quitting) return; quitting = true;
+    try { await flushAppearance(); await backend.shutdown(); Application.quit(); }
+    catch (cause) { error.set(String(cause)); quitting = false; }
+  }
+  void initialize();
+  const timer = setInterval(() => {
+    if (!ready() || refreshing || disposed || quitting) return;
+    if (!draft.preparing() && !snapshot()?.tasks.some((task) => ["queued", "downloading", "pausing"].includes(task.phase))) return;
+    refreshing = true;
+    void refresh()
+      .catch((cause) => { if (!disposed) error.set(String(cause)); }).finally(() => { refreshing = false; });
+  }, 500);
+  cleanup(() => { disposed = true; clearInterval(timer); });
+  keymap.bind("mod+n", () => page.set("new"));
+  if (isAvailable) {
+    const window = currentWindow();
+    window.set({ closeOnPress: false, minSize: { width: 840, height: 600 } });
+    window.on("closePress", () => { void quit(); });
+    Menu.setApplicationMenu([
+      { label: "DownKyi", submenu: [
+        { label: "设置…", shortcut: "mod+,", onSelect: () => page.set("settings") },
+        { type: "separator" }, { label: "退出 DownKyi", shortcut: "mod+q", onSelect: () => { void quit(); } },
+      ] },
+      { label: "文件", submenu: [{ label: "新建下载…", shortcut: "mod+n", onSelect: () => page.set("new") }] },
+      { label: "编辑", submenu: [{ role: "undo" }, { role: "redo" }, { type: "separator" }, { role: "cut" }, { role: "copy" }, { role: "paste" }, { role: "selectAll" }] },
+    ]);
+  }
+  return <View class="flex-1 flex-row bg-background">
+    <View class="w-48 border-r border-border p-4 gap-2 bg-sidebar">
+      <Text class="text-sidebar-foreground font-semibold text-lg px-3 py-3">DownKyi</Text>
+      <Navigation>
+        <NavItem label="下载任务" selected={page() === "tasks"} onPress={() => page.set("tasks")} />
+        <NavItem label="新建下载" selected={page() === "new"} onPress={() => page.set("new")} />
+        <View class="flex-1" />
+        <NavItem label="Bilibili 账号" selected={page() === "account"} onPress={() => page.set("account")} />
+        <NavItem label="设置" selected={page() === "settings"} onPress={() => page.set("settings")} />
+      </Navigation>
+    </View>
+    <View class="flex-1 min-w-0 min-h-0 p-6 gap-4">
+      <ErrorMessage text={error()} />
+      <If when={ready()} else={<View class="gap-3"><Text class="text-muted-foreground">正在恢复下载记录…</Text><If when={error()}><Action label="重试初始化" onPress={() => { void initialize(); }} /></If></View>}>
+        <If when={page() === "tasks"}><TasksPage /></If>
+        <If when={page() === "new"}><NewDownload /></If>
+        <If when={page() === "settings"}><SettingsPage /></If>
+        <If when={page() === "account"}><AccountPage /></If>
+      </If>
+    </View>
+  </View>;
+}
+mount(App);

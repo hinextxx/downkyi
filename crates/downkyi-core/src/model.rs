@@ -1,0 +1,341 @@
+use crate::{Error, Result};
+use serde::{Deserialize, Serialize};
+use std::{
+    path::PathBuf,
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+pub fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ContentSelection {
+    pub video: bool,
+    pub audio: bool,
+    pub cover: bool,
+    pub subtitle: bool,
+    pub danmaku: bool,
+}
+impl Default for ContentSelection {
+    fn default() -> Self {
+        Self {
+            video: true,
+            audio: true,
+            cover: false,
+            subtitle: false,
+            danmaku: false,
+        }
+    }
+}
+impl ContentSelection {
+    pub fn has_media(&self) -> bool {
+        self.video || self.audio
+    }
+    pub fn validate(&self) -> Result<()> {
+        if !(self.has_media() || self.cover || self.subtitle || self.danmaku) {
+            return Err(Error::Invalid("至少选择一种下载内容".into()));
+        }
+        Ok(())
+    }
+    pub fn key(&self) -> String {
+        format!(
+            "{}{}{}{}{}",
+            self.video as u8,
+            self.audio as u8,
+            self.danmaku as u8,
+            self.subtitle as u8,
+            self.cover as u8
+        )
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ContentPage {
+    pub cid: String,
+    pub aid: String,
+    pub bvid: String,
+    pub episode_id: String,
+    pub kind: String,
+    pub index: u32,
+    pub title: String,
+    #[serde(default)]
+    pub content_title: String,
+    #[serde(default)]
+    pub total_episodes: u32,
+    pub duration: u64,
+    pub cover: String,
+}
+
+impl ContentPage {
+    pub fn content_name(&self) -> &str {
+        if self.content_title.trim().is_empty() {
+            &self.title
+        } else {
+            &self.content_title
+        }
+    }
+    pub fn file_stem(&self) -> String {
+        if self.total_episodes > 1 {
+            let width = self.total_episodes.max(self.index).to_string().len();
+            format!("{:0width$} {}", self.index, safe_filename(&self.title))
+        } else {
+            safe_filename(self.content_name())
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Content {
+    pub title: String,
+    pub cover: String,
+    pub description: String,
+    pub pages: Vec<ContentPage>,
+    pub preferred_cid: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Quality {
+    pub id: u32,
+    pub label: String,
+    pub codec: u32,
+    pub codec_label: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DownloadPlan {
+    pub page: ContentPage,
+    pub selection: ContentSelection,
+    pub quality: u32,
+    pub codec: u32,
+    #[serde(default)]
+    pub audio_quality: u32,
+    #[serde(default)]
+    pub audio_codec: String,
+    #[serde(default)]
+    pub embed_cover: bool,
+    #[serde(default)]
+    pub durl_sizes: Vec<u64>,
+    pub transport: String,
+    pub output_dir: PathBuf,
+    pub stem: String,
+}
+impl DownloadPlan {
+    pub fn identity(&self) -> String {
+        format!("{}:{}", self.page.cid, self.selection.key())
+    }
+    pub fn output_paths(&self) -> Vec<PathBuf> {
+        let mut paths = Vec::new();
+        if self.selection.has_media() {
+            paths.push(self.media_path());
+        }
+        if self.selection.cover {
+            paths.push(self.output_dir.join(format!("{}.jpg", self.stem)));
+        }
+        if self.selection.danmaku {
+            paths.push(self.output_dir.join(format!("{}.xml", self.stem)));
+            paths.push(self.output_dir.join(format!("{}.ass", self.stem)));
+        }
+        // Subtitle tracks are a reserved file family, not guessed from current languages.
+        if self.selection.subtitle {
+            paths.push(self.output_dir.join(format!("{}.subtitles", self.stem)));
+        }
+        paths
+    }
+    pub fn media_extension(&self) -> &'static str {
+        match (self.selection.video, self.audio_codec.as_str()) {
+            (true, _) | (_, "eac3") => "mp4",
+            (false, "flac") => "flac",
+            _ => "m4a",
+        }
+    }
+    pub fn media_path(&self) -> PathBuf {
+        self.output_dir
+            .join(format!("{}.{}", self.stem, self.media_extension()))
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum Phase {
+    Queued,
+    Downloading,
+    Pausing,
+    Paused,
+    Completed,
+    Failed,
+    Canceled,
+    Deleted,
+}
+
+impl Phase {
+    pub fn active(self) -> bool {
+        matches!(
+            self,
+            Self::Queued | Self::Downloading | Self::Pausing | Self::Paused
+        )
+    }
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Queued => "queued",
+            Self::Downloading => "downloading",
+            Self::Pausing => "pausing",
+            Self::Paused => "paused",
+            Self::Completed => "completed",
+            Self::Failed => "failed",
+            Self::Canceled => "canceled",
+            Self::Deleted => "deleted",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Publication {
+    pub staged: PathBuf,
+    pub target: PathBuf,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Task {
+    pub id: String,
+    pub plan: DownloadPlan,
+    pub phase: Phase,
+    pub version: u64,
+    pub created_at: u64,
+    pub updated_at: u64,
+    pub received: u64,
+    pub total: u64,
+    pub status: String,
+    pub error: String,
+    pub published: Vec<PathBuf>,
+    #[serde(default)]
+    pub publications: Vec<Publication>,
+}
+impl Task {
+    pub fn new(plan: DownloadPlan) -> Result<Self> {
+        plan.selection.validate()?;
+        if plan
+            .page
+            .cid
+            .parse::<u64>()
+            .ok()
+            .filter(|n| *n > 0)
+            .is_none()
+        {
+            return Err(Error::Invalid("分集 CID 不正确".into()));
+        }
+        Ok(Self {
+            id: uuid::Uuid::new_v4().to_string(),
+            plan,
+            phase: Phase::Queued,
+            version: 0,
+            created_at: now_ms(),
+            updated_at: now_ms(),
+            received: 0,
+            total: 0,
+            status: "等待下载".into(),
+            error: String::new(),
+            published: Vec::new(),
+            publications: Vec::new(),
+        })
+    }
+    pub fn transition(&mut self, next: Phase) -> Result<()> {
+        use Phase::*;
+        let allowed = matches!(
+            (self.phase, next),
+            (Queued, Downloading | Paused | Canceled | Deleted)
+                | (Downloading, Pausing | Completed | Failed | Canceled)
+                | (Pausing, Paused | Completed | Failed | Canceled)
+                | (Paused, Queued | Canceled | Deleted)
+                | (Failed, Queued | Deleted)
+                | (Completed | Canceled, Deleted)
+        );
+        if !allowed {
+            return Err(Error::Conflict("当前任务状态不允许此操作".into()));
+        }
+        self.phase = next;
+        self.error.clear();
+        self.updated_at = now_ms();
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Settings {
+    pub output_dir: PathBuf,
+    pub max_downloads: usize,
+    #[serde(default = "enabled")]
+    pub group_by_title: bool,
+    #[serde(default = "enabled")]
+    pub embed_cover: bool,
+    #[serde(default)]
+    pub auto_quality: bool,
+}
+fn enabled() -> bool {
+    true
+}
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            output_dir: std::env::var_os("DOWNKYI_OUTPUT_DIR")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| data_dir().join("Media")),
+            max_downloads: 3,
+            group_by_title: true,
+            embed_cover: true,
+            auto_quality: false,
+        }
+    }
+}
+pub fn data_dir() -> PathBuf {
+    if let Some(path) = std::env::var_os("DOWNKYI_DATA_DIR") {
+        return path.into();
+    }
+    let home = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."));
+    if cfg!(target_os = "macos") {
+        home.join("Library/Application Support/DownKyiNative")
+    } else if cfg!(target_os = "windows") {
+        std::env::var_os("APPDATA")
+            .map(PathBuf::from)
+            .unwrap_or(home)
+            .join("DownKyiNative")
+    } else {
+        std::env::var_os("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| home.join(".config"))
+            .join("DownKyiNative")
+    }
+}
+pub fn safe_filename(value: &str) -> String {
+    let mut name = String::new();
+    for c in value.chars() {
+        let c = if c.is_control() || "<>:\"/\\|?*".contains(c) {
+            '_'
+        } else {
+            c
+        };
+        if name.len() + c.len_utf8() > 160 {
+            break;
+        }
+        name.push(c);
+    }
+    let name = name.trim().trim_end_matches(['.', ' ']);
+    if name.is_empty() {
+        "untitled".into()
+    } else {
+        name.into()
+    }
+}

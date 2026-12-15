@@ -1,0 +1,107 @@
+import { computed, createMotion, List, Text, View } from "nsh";
+import type { PreparedView, QualityView } from "downkyi/native";
+import { Action, Check, Choice } from "./controls";
+import { panelEnter } from "./motion";
+
+/** A page's editable confirmation draft. Rust revalidates it at admission. */
+export type EpisodePlan = { id: string; title: string; prepared: PreparedView; quality: number; codec: number; ready?: boolean; error?: string };
+
+function qualityItems(qualities: QualityView[]) {
+  return qualities.filter((q, index, all) => all.findIndex((other) => other.id === q.id) === index)
+    .map((q) => ({ value: String(q.id), title: q.label }));
+}
+function formatItems(qualities: QualityView[], quality: number | null) {
+  return qualities.filter((q) => q.id === quality).map((q) => ({ value: String(q.codec), title: q.codec === 0 ? "来源默认" : q.codecLabel }));
+}
+function commonQualities(plans: EpisodePlan[]) {
+  return plans[0]?.prepared.qualities.filter((q) => plans.every((plan) => plan.prepared.qualities.some((other) => other.id === q.id && other.codec === q.codec))) ?? [];
+}
+function commonValue(plans: EpisodePlan[], field: "quality" | "codec") {
+  return plans.length && plans.every((plan) => plan[field] === plans[0][field]) ? plans[0][field] : null;
+}
+
+/** Confirms whole-series defaults and optional per-episode overrides. */
+export function EpisodeSettings(props: { plans: EpisodePlan[]; totalEpisodes: number; video: boolean; disabled?: boolean; onChange: (plans: EpisodePlan[]) => void; selected?: Set<string>; onToggle?: (id: string, checked: boolean) => void; onRetry?: (id: string) => void }) {
+  const enter = createMotion({ enter: panelEnter });
+  const isSelected = (id: string) => !props.selected || props.selected.has(id);
+  const selected = computed(() => props.plans.filter((p) => isSelected(p.id)));
+  const loading = () => selected().some((p) => p.ready === false && !p.error);
+  const failed = () => selected().some((p) => !!p.error);
+  const common = computed(() => loading() || failed() ? [] : commonQualities(selected()));
+  const sharedQuality = () => commonValue(selected(), "quality");
+  const sharedCodec = () => commonValue(selected(), "codec");
+  const scope = () => selected().length === props.totalEpisodes ? "整剧全集" : "已选分集";
+  const placeholder = (plan: EpisodePlan) => !isSelected(plan.id) ? "未选择" : plan.error ? "不可用" : plan.ready === false ? "加载中…" : "选择…";
+
+  function setAllQuality(value: string) {
+    const quality = Number(value), available = common().filter((q) => q.id === quality);
+    const chosen = available.find((q) => q.codec === sharedCodec()) ?? available[0];
+    if (!chosen || props.disabled) return;
+    props.onChange(props.plans.map((plan) => isSelected(plan.id) ? { ...plan, quality, codec: chosen.codec } : plan));
+  }
+  function setAllFormat(value: string) {
+    const quality = sharedQuality(), codec = Number(value);
+    if (props.disabled || !common().some((q) => q.id === quality && q.codec === codec)) return;
+    props.onChange(props.plans.map((plan) => isSelected(plan.id) ? { ...plan, codec } : plan));
+  }
+  function setPageQuality(id: string, value: string) {
+    if (props.disabled) return;
+    const quality = Number(value);
+    props.onChange(props.plans.map((plan) => {
+      if (plan.id !== id) return plan;
+      const choices = plan.prepared.qualities.filter((q) => q.id === quality);
+      const chosen = choices.find((q) => q.codec === plan.codec) ?? choices[0];
+      return chosen ? { ...plan, quality, codec: chosen.codec } : plan;
+    }));
+  }
+  function setPageFormat(id: string, value: string) {
+    if (props.disabled) return;
+    const codec = Number(value);
+    props.onChange(props.plans.map((plan) => plan.id === id && plan.prepared.qualities.some((q) => q.id === plan.quality && q.codec === codec) ? { ...plan, codec } : plan));
+  }
+
+  return <View class="flex-1 min-h-0 gap-2" style={enter.style}>
+    <If when={props.video}>
+      <View class="flex-row gap-3">
+        <Text class="flex-1 text-muted-foreground text-sm">分集</Text>
+        <Text class="w-40 text-muted-foreground text-sm">画质</Text>
+        <Text class="w-32 text-muted-foreground text-sm">格式</Text>
+      </View>
+      <If when={props.plans.length > 1}>
+        <View class="gap-2 border-b border-border pb-2">
+          <View class="flex-row gap-3 items-center">
+            <Text class="flex-1 text-foreground text-sm font-semibold">{scope()}</Text>
+            <View class="w-40"><Choice label={`${scope()}画质`} testID="series-quality"
+              value={sharedQuality() === null ? "" : String(sharedQuality())} items={qualityItems(common())}
+              placeholder={loading() ? "加载中…" : failed() ? "部分分集不可用" : common().length ? "分别设置" : selected().length ? "无共同画质" : "未选择"} disabled={props.disabled || !common().length} onChange={setAllQuality} /></View>
+            <View class="w-32"><Choice label={`${scope()}格式`} testID="series-format"
+              value={sharedQuality() === null || sharedCodec() === null ? "" : String(sharedCodec())} items={formatItems(common(), sharedQuality())}
+              placeholder="分别设置" disabled={props.disabled || formatItems(common(), sharedQuality()).length === 0} onChange={setAllFormat} /></View>
+          </View>
+          <Text class="text-muted-foreground text-xs">{loading() ? "正在加载已选分集的媒体选项" : failed() ? "部分分集不可用，可重试或取消勾选" : common().length ? `统一设置已选 ${selected().length} 集，仍可逐集调整` : selected().length ? "各分集没有共同支持的画质与格式，请逐集设置" : "选择分集后可统一设置画质和格式"}</Text>
+        </View>
+      </If>
+    </If>
+    <List each={props.plans} keyExtractor={(plan) => plan.id} estimatedItemSize={56} class="flex-1 min-h-0" testID="episode-plans">
+      {(plan) => <View class="flex-row gap-3 items-center py-2 border-b border-border">
+        <View class="flex-1 min-w-0 gap-1">
+          <If when={props.onToggle} else={<Text class="text-foreground text-sm">{plan().title}</Text>}>
+            <Check label={plan().title} checked={isSelected(plan().id)} disabled={props.disabled} lines={2} onChange={(checked) => props.onToggle?.(plan().id, checked)} />
+          </If>
+          <If when={isSelected(plan().id) && plan().error}>
+            <Text class="text-destructive text-xs">{plan().error}</Text>
+            <If when={props.onRetry}><Action label="重试媒体选项" size="small" disabled={props.disabled} accessibilityLabel={`重试媒体选项：${plan().title}`} onPress={() => props.onRetry?.(plan().id)} /></If>
+          </If>
+        </View>
+        <If when={props.video}>
+          <View class="w-40"><Choice label={`${plan().title}画质`} testID={`episode-quality-${plan().id}`}
+            value={String(plan().quality)} items={qualityItems(plan().prepared.qualities)} placeholder={placeholder(plan())} disabled={props.disabled || !isSelected(plan().id) || plan().ready === false || !!plan().error}
+            onChange={(value) => setPageQuality(plan().id, value)} /></View>
+          <View class="w-32"><Choice label={`${plan().title}格式`} testID={`episode-format-${plan().id}`}
+            value={String(plan().codec)} items={formatItems(plan().prepared.qualities, plan().quality)} placeholder={placeholder(plan())} disabled={props.disabled || !isSelected(plan().id) || plan().ready === false || !!plan().error}
+            onChange={(value) => setPageFormat(plan().id, value)} /></View>
+        </If>
+      </View>}
+    </List>
+  </View>;
+}

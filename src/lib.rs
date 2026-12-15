@@ -1,0 +1,507 @@
+//! NSH's typed adapter. Domain rules and persistence stay in the headless core.
+use downkyi_core::{engine::Engine, model};
+use nsh_core::prelude::*;
+use std::{collections::BTreeMap, sync::Arc};
+
+/// The application's typed native services.
+#[native_module("downkyi/native")]
+fn native(registry: &mut Registry) {
+    registry.class::<Backend>().module::<Desktop>();
+}
+
+/// User-selected output content.
+#[non_exhaustive]
+#[derive(Clone, Default, JsObject)]
+pub struct Selection {
+    /// Download video.
+    pub video: bool,
+    /// Download audio.
+    pub audio: bool,
+    /// Download cover.
+    pub cover: bool,
+    /// Download subtitle tracks.
+    pub subtitle: bool,
+    /// Download danmaku.
+    pub danmaku: bool,
+}
+impl From<Selection> for model::ContentSelection {
+    fn from(s: Selection) -> Self {
+        Self {
+            video: s.video,
+            audio: s.audio,
+            cover: s.cover,
+            subtitle: s.subtitle,
+            danmaku: s.danmaku,
+        }
+    }
+}
+/// One selectable content page. Its id refers to Rust-owned metadata.
+#[non_exhaustive]
+#[derive(Clone, Default, JsObject)]
+pub struct PageView {
+    /// Stable page identity.
+    pub id: String,
+    /// Page title.
+    pub title: String,
+    /// Page number.
+    pub index: u32,
+    /// Duration in seconds.
+    pub duration: f64,
+}
+/// Parsed content and its pages.
+#[non_exhaustive]
+#[derive(Default, JsObject)]
+pub struct ContentView {
+    /// Default page for an episode, part link or collection member.
+    pub preferred_id: String,
+    /// Content title.
+    pub title: String,
+    /// Cover URL.
+    pub cover: String,
+    /// Content description.
+    pub description: String,
+    /// Available pages.
+    pub pages: Vec<PageView>,
+}
+/// One currently available quality and codec combination.
+#[non_exhaustive]
+#[derive(Default, JsObject)]
+pub struct QualityView {
+    /// Quality identifier.
+    pub id: u32,
+    /// Localized quality name.
+    pub label: String,
+    /// Codec identifier.
+    pub codec: u32,
+    /// Codec name.
+    pub codec_label: String,
+}
+/// Availability for a requested page.
+#[non_exhaustive]
+#[derive(Default, JsObject)]
+pub struct PreparedView {
+    /// Available media quality choices.
+    pub qualities: Vec<QualityView>,
+    /// An audio resource exists.
+    pub audio_available: bool,
+    /// DASH, DURL, or independent artifacts.
+    pub transport: String,
+}
+/// A task's read-only display projection.
+#[non_exhaustive]
+#[derive(Default, JsObject)]
+pub struct TaskView {
+    /// Stable task identity.
+    pub id: String,
+    /// Content title.
+    pub title: String,
+    /// Stable group for the same video or series.
+    pub group: String,
+    /// Human-readable title of the group.
+    pub group_title: String,
+    /// Durable task phase.
+    pub phase: String,
+    /// Current operation.
+    pub status: String,
+    /// User-visible failure, if any.
+    pub error: String,
+    /// Bytes received for the current component.
+    pub received: f64,
+    /// Current component's total bytes.
+    pub total: f64,
+    /// Requested quality.
+    pub quality: u32,
+    /// Output directory.
+    pub output_dir: String,
+}
+/// Result of applying a command to all eligible tasks.
+#[non_exhaustive]
+#[derive(Default, JsObject)]
+pub struct BatchResultView {
+    /// Number of tasks whose command committed.
+    pub changed: u32,
+    /// Per-task failures, without discarding successful commands.
+    pub errors: Vec<String>,
+}
+/// Persisted application settings.
+#[non_exhaustive]
+#[derive(Default, JsObject)]
+pub struct SettingsView {
+    /// Default download directory.
+    pub output_dir: String,
+    /// Maximum simultaneous tasks, applied at next start.
+    pub max_downloads: u32,
+    /// Store content in a folder named after the video or series title.
+    pub group_by_title: bool,
+    /// Also attach the downloaded JPEG as an MP4 cover.
+    pub embed_cover: bool,
+    /// Allow highest available video quality if the selected pair disappears.
+    pub auto_quality: bool,
+}
+/// The account's non-sensitive display state.
+#[non_exhaustive]
+#[derive(Default, JsObject)]
+pub struct SessionView {
+    /// Verified login state.
+    pub logged_in: bool,
+    /// Account display name.
+    pub name: String,
+}
+/// One coherent application projection.
+#[non_exhaustive]
+#[derive(Default, JsObject)]
+pub struct SnapshotView {
+    /// Persisted tasks with current progress.
+    pub tasks: Vec<TaskView>,
+    /// Current settings.
+    pub settings: SettingsView,
+    /// Verified account state.
+    pub session: SessionView,
+}
+/// A short-lived QR login challenge.
+#[non_exhaustive]
+#[derive(Default, JsObject)]
+pub struct QrView {
+    /// Opaque login challenge key.
+    pub key: String,
+    /// Local QR image URI.
+    pub image: String,
+}
+
+/// The app-owned engine handle. Pages borrow it and never construct an engine.
+#[class]
+pub struct Backend {
+    engine: Arc<tokio::sync::OnceCell<Arc<Engine>>>,
+    pages: BTreeMap<String, model::ContentPage>,
+    resolution: u64,
+    qr_image: Option<tempfile::NamedTempFile>,
+}
+impl Default for Backend {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+impl Drop for Backend {
+    fn drop(&mut self) {
+        if let Some(engine) = self.engine.get() {
+            engine.cancel_all();
+        }
+    }
+}
+
+fn handle(this: &Instance<Backend>) -> Result<Arc<Engine>, String> {
+    this.with(|s| s.engine.get().cloned())
+        .ok_or_else(|| "应用尚未初始化".into())
+}
+async fn work<T: Send + 'static>(
+    future: impl std::future::Future<Output = downkyi_core::Result<T>> + Send + 'static,
+) -> Result<T, String> {
+    background(future)
+        .await
+        .map_err(|_| "后台任务意外结束".to_string())?
+        .map_err(|e| e.to_string())
+}
+fn projection(s: downkyi_core::engine::Snapshot) -> SnapshotView {
+    SnapshotView {
+        tasks: s
+            .tasks
+            .into_iter()
+            .map(|t| TaskView {
+                id: t.id,
+                title: t.plan.stem,
+                group: if t.plan.page.kind == "video" && !t.plan.page.aid.is_empty() {
+                    format!("av{} {}", t.plan.page.aid, t.plan.page.bvid)
+                } else {
+                    format!("{}:{}", t.plan.page.kind, t.plan.page.content_name())
+                },
+                group_title: t.plan.page.content_name().to_string(),
+                phase: t.phase.as_str().into(),
+                status: t.status,
+                error: t.error,
+                received: t.received as f64,
+                total: t.total as f64,
+                quality: t.plan.quality,
+                output_dir: t.plan.output_dir.to_string_lossy().into_owned(),
+            })
+            .collect(),
+        settings: SettingsView {
+            output_dir: s.settings.output_dir.to_string_lossy().into_owned(),
+            max_downloads: s.settings.max_downloads as u32,
+            group_by_title: s.settings.group_by_title,
+            embed_cover: s.settings.embed_cover,
+            auto_quality: s.settings.auto_quality,
+        },
+        session: SessionView {
+            logged_in: s.session.logged_in,
+            name: s.session.name,
+        },
+    }
+}
+
+#[class]
+impl Backend {
+    /// Creates an uninitialized application handle.
+    pub fn new() -> Self {
+        Self {
+            engine: Arc::new(tokio::sync::OnceCell::new()),
+            pages: BTreeMap::new(),
+            resolution: 0,
+            qr_image: None,
+        }
+    }
+    /// Opens local Turso storage and restores interrupted tasks.
+    pub async fn initialize(this: Instance<Self>) -> Result<SnapshotView, String> {
+        let cell = this.with(|s| s.engine.clone());
+        let engine = work(async move {
+            Ok(cell
+                .get_or_try_init(|| async {
+                    let directory = model::data_dir();
+                    Engine::open(&directory).await
+                })
+                .await?
+                .clone())
+        })
+        .await?;
+        work(async move { Ok(engine.snapshot().await) })
+            .await
+            .map(projection)
+    }
+    /// Reads a current display projection without modifying task state.
+    pub async fn snapshot(this: Instance<Self>) -> Result<SnapshotView, String> {
+        let engine = handle(&this)?;
+        work(async move { Ok(engine.snapshot().await) })
+            .await
+            .map(projection)
+    }
+    /// Resolves a Bilibili content address or identity.
+    pub async fn resolve(this: Instance<Self>, input: String) -> Result<ContentView, String> {
+        let engine = handle(&this)?;
+        let content = work(async move { engine.resolve(&input).await }).await?;
+        let mut preferred_id = String::new();
+        let pages = this.with_mut(|backend| {
+            backend.resolution += 1;
+            content
+                .pages
+                .into_iter()
+                .map(|page| {
+                    let id = format!("{}:{}:{}", backend.resolution, page.index, page.cid);
+                    if page.cid == content.preferred_cid {
+                        preferred_id = id.clone();
+                    }
+                    let view = PageView {
+                        id: id.clone(),
+                        title: page.title.clone(),
+                        index: page.index,
+                        duration: page.duration as f64,
+                    };
+                    backend.pages.insert(id, page);
+                    view
+                })
+                .collect()
+        });
+        Ok(ContentView {
+            preferred_id,
+            title: content.title,
+            cover: content.cover,
+            description: content.description,
+            pages,
+        })
+    }
+    /// Queries available quality choices only when media was requested.
+    pub async fn prepare(
+        this: Instance<Self>,
+        page_id: String,
+        selection: Selection,
+    ) -> Result<PreparedView, String> {
+        let engine = handle(&this)?;
+        let page = this
+            .with(|s| s.pages.get(&page_id).cloned())
+            .ok_or_else(|| "请重新解析内容".to_string())?;
+        let p = work(async move { engine.prepare(page, selection.into()).await }).await?;
+        Ok(PreparedView {
+            qualities: p
+                .qualities
+                .into_iter()
+                .map(|q| QualityView {
+                    id: q.id,
+                    label: q.label,
+                    codec: q.codec,
+                    codec_label: q.codec_label,
+                })
+                .collect(),
+            audio_available: p.audio_available,
+            transport: p.transport,
+        })
+    }
+    /// Commits a confirmed plan before handing it to the download workers.
+    pub async fn enqueue(
+        this: Instance<Self>,
+        page_id: String,
+        selection: Selection,
+        quality: u32,
+        codec: u32,
+    ) -> Result<String, String> {
+        let engine = handle(&this)?;
+        let page = this
+            .with(|s| s.pages.get(&page_id).cloned())
+            .ok_or_else(|| "请重新解析内容".to_string())?;
+        work(async move { engine.enqueue(page, selection.into(), quality, codec).await }).await
+    }
+    /// Requests pause and waits for the durable command to commit.
+    pub async fn pause(this: Instance<Self>, id: String) -> Result<(), String> {
+        let e = handle(&this)?;
+        work(async move { e.pause(&id).await }).await
+    }
+    /// Resumes a paused task or retries a failed task.
+    pub async fn resume(this: Instance<Self>, id: String) -> Result<(), String> {
+        let e = handle(&this)?;
+        work(async move { e.resume(&id).await }).await
+    }
+    /// Pauses every queued or downloading task, including filtered-out tasks.
+    pub async fn pause_all(this: Instance<Self>) -> Result<BatchResultView, String> {
+        bulk(&this, downkyi_core::engine::TaskAction::Pause).await
+    }
+    /// Starts every paused task. Failed tasks have their own retry command.
+    pub async fn start_all(this: Instance<Self>) -> Result<BatchResultView, String> {
+        bulk(&this, downkyi_core::engine::TaskAction::Start).await
+    }
+    /// Retries every failed task without restarting completed downloads.
+    pub async fn retry_failed(this: Instance<Self>) -> Result<BatchResultView, String> {
+        bulk(&this, downkyi_core::engine::TaskAction::Retry).await
+    }
+    /// Stops unfinished work, removes its private files, and removes the record.
+    pub async fn remove(this: Instance<Self>, id: String) -> Result<(), String> {
+        let e = handle(&this)?;
+        work(async move { e.remove(&id).await }).await
+    }
+    /// Persists validated settings. Concurrency applies at next application start.
+    pub async fn save_settings(this: Instance<Self>, settings: SettingsView) -> Result<(), String> {
+        let e = handle(&this)?;
+        work(async move {
+            e.save_settings(model::Settings {
+                output_dir: settings.output_dir.into(),
+                max_downloads: settings.max_downloads as usize,
+                group_by_title: settings.group_by_title,
+                embed_cover: settings.embed_cover,
+                auto_quality: settings.auto_quality,
+            })
+            .await
+        })
+        .await
+    }
+    /// Reads the user's saved appearance preference (system, light or dark).
+    pub async fn appearance(this: Instance<Self>) -> Result<String, String> {
+        let e = handle(&this)?;
+        work(async move { e.appearance().await }).await
+    }
+    /// Saves the appearance independently of the download settings form.
+    pub async fn set_appearance(this: Instance<Self>, mode: String) -> Result<(), String> {
+        let e = handle(&this)?;
+        work(async move { e.set_appearance(&mode).await }).await
+    }
+    /// Verifies a pasted Cookie before replacing saved credentials.
+    pub async fn login(this: Instance<Self>, cookie: String) -> Result<(), String> {
+        let e = handle(&this)?;
+        work(async move { e.login(cookie).await.map(|_| ()) }).await
+    }
+    /// Removes saved login credentials.
+    pub async fn logout(this: Instance<Self>) -> Result<(), String> {
+        let e = handle(&this)?;
+        work(async move { e.logout().await }).await
+    }
+    /// Checks saved credentials against Bilibili.
+    pub async fn refresh_session(this: Instance<Self>) -> Result<(), String> {
+        let e = handle(&this)?;
+        work(async move { e.refresh_session().await.map(|_| ()) }).await
+    }
+    /// Generates a QR login image in the application's private cache.
+    pub async fn begin_qr(this: Instance<Self>) -> Result<QrView, String> {
+        let e = handle(&this)?;
+        let (key, file) = work(async move {
+            let qr = e.begin_qr().await?;
+            let code = qrcode::QrCode::new(qr.url.as_bytes())
+                .map_err(|_| downkyi_core::Error::Protocol("无法生成二维码".into()))?;
+            let svg = code
+                .render::<qrcode::render::svg::Color>()
+                .min_dimensions(240, 240)
+                .build();
+            let mut file = tempfile::Builder::new()
+                .prefix("downkyi-login-")
+                .suffix(".svg")
+                .tempfile()?;
+            std::io::Write::write_all(file.as_file_mut(), svg.as_bytes())?;
+            Ok((qr.key, file))
+        })
+        .await?;
+        let image = url::Url::from_file_path(file.path())
+            .map_err(|_| "二维码路径不正确".to_string())?
+            .to_string();
+        this.with_mut(|backend| backend.qr_image = Some(file));
+        Ok(QrView { key, image })
+    }
+    /// Polls a QR challenge and saves credentials only after verification.
+    pub async fn poll_qr(this: Instance<Self>, key: String) -> Result<u32, String> {
+        let e = handle(&this)?;
+        work(async move { e.poll_qr(&key).await }).await
+    }
+    /// Saves checkpoints and stops workers before normal application exit.
+    pub async fn shutdown(this: Instance<Self>) -> Result<(), String> {
+        let e = handle(&this)?;
+        work(async move { e.shutdown().await }).await
+    }
+}
+
+async fn bulk(
+    this: &Instance<Backend>,
+    action: downkyi_core::engine::TaskAction,
+) -> Result<BatchResultView, String> {
+    let engine = handle(this)?;
+    let result = work(async move { engine.control_all(action).await }).await?;
+    Ok(BatchResultView {
+        changed: result.changed,
+        errors: result.errors,
+    })
+}
+
+/// Platform window appearance, file dialogs and file-manager commands.
+#[module]
+pub struct Desktop;
+#[module]
+impl Desktop {
+    /// Extends NSH's content appearance to the native macOS window frame.
+    pub fn set_window_appearance(mode: String, cx: &mut ModuleCx) {
+        #[cfg(target_os = "macos")]
+        drop(cx.run_on_main_thread(move || {
+            use objc2::MainThreadMarker;
+            use objc2_app_kit::{
+                NSAppearance, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSApplication,
+            };
+
+            let Some(main) = MainThreadMarker::new() else {
+                return;
+            };
+            // NSH sets the main content view's appearance. The native title
+            // bar also needs the application appearance to follow this choice.
+            let appearance = match mode.as_str() {
+                // SAFETY: these are immutable AppKit appearance-name constants.
+                "dark" => NSAppearance::appearanceNamed(unsafe { NSAppearanceNameDarkAqua }),
+                "light" => NSAppearance::appearanceNamed(unsafe { NSAppearanceNameAqua }),
+                "system" => None,
+                _ => return,
+            };
+            NSApplication::sharedApplication(main).setAppearance(appearance.as_deref());
+        }));
+        #[cfg(not(target_os = "macos"))]
+        let _ = (mode, cx);
+    }
+
+    /// Opens a local output directory in the platform's file manager.
+    pub async fn open_directory(path: String) -> Result<(), String> {
+        open_path(std::path::PathBuf::from(path)).await
+    }
+    /// Shows a native output-directory picker, or null when canceled.
+    pub async fn choose_directory() -> Result<Option<String>, String> {
+        let picked = pick_paths(nsh_core::file_dialog::OpenDialog::folders()).await?;
+        Ok(picked.and_then(|p| p.first().map(|p| p.to_string_lossy().into_owned())))
+    }
+}

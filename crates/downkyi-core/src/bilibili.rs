@@ -1,0 +1,931 @@
+use crate::{Error, Result, model::*};
+use md5::{Digest, Md5};
+use regex::Regex;
+use reqwest::cookie::{CookieStore, Jar};
+use reqwest::{Client, Response};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::{collections::BTreeMap, sync::Arc, time::Duration};
+use tokio::sync::{Mutex, RwLock};
+use url::Url;
+
+const USER_AGENT: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+const MIXIN: [usize; 64] = [
+    46, 47, 18, 2, 53, 8, 23, 32, 15, 50, 10, 31, 58, 3, 45, 35, 27, 43, 5, 49, 33, 9, 42, 19, 29,
+    28, 14, 39, 12, 38, 41, 13, 37, 48, 7, 16, 24, 55, 40, 61, 26, 17, 0, 1, 60, 51, 30, 4, 22, 25,
+    54, 21, 56, 59, 6, 63, 57, 62, 11, 36, 20, 34, 44, 52,
+];
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ContentRef {
+    Video(String),
+    Archive(String),
+    Episode(String),
+    Season(String),
+    CourseEpisode(String),
+    CourseSeason(String),
+}
+
+fn share_link(input: &str) -> Result<Option<Url>> {
+    if input.len() > 8192 {
+        return Err(Error::Invalid("链接过长".into()));
+    }
+    let re = Regex::new(r"(?i)https?://[^\s<>]+").unwrap();
+    let mut matches = re.find_iter(input);
+    let Some(raw) = matches.next() else {
+        return Ok(None);
+    };
+    if matches.next().is_some() {
+        return Err(Error::Invalid("请一次输入一个链接".into()));
+    }
+    let mut url = Url::parse(
+        raw.as_str()
+            .trim_end_matches(['。', '，', '）', '】', ')', ',']),
+    )
+    .map_err(|_| Error::Invalid("链接格式不正确".into()))?;
+    if !url.username().is_empty() || url.password().is_some() || url.port().is_some() {
+        return Err(Error::Invalid("链接包含不支持的用户信息或端口".into()));
+    }
+    url.set_scheme("https")
+        .map_err(|_| Error::Invalid("链接格式不正确".into()))?;
+    Ok(Some(url))
+}
+
+pub fn parse_ref(input: &str) -> Result<ContentRef> {
+    let url = share_link(input)?;
+    let (text, course) = if let Some(ref url) = url {
+        if !is_bilibili(url) {
+            return Err(Error::Invalid("请输入 Bilibili 内容链接".into()));
+        }
+        let path = url.path().trim_end_matches('/');
+        let id = ["/video/", "/bangumi/play/", "/cheese/play/"]
+            .into_iter()
+            .find_map(|prefix| path.strip_prefix(prefix))
+            .ok_or_else(|| Error::Invalid("不支持此 Bilibili 页面".into()))?;
+        (id, path.starts_with("/cheese/"))
+    } else {
+        (input.trim(), false)
+    };
+    if Regex::new(r"^BV[0-9A-Za-z]{10}$").unwrap().is_match(text) {
+        return Ok(ContentRef::Video(text.to_string()));
+    }
+    if let Some(c) = Regex::new(r"^(av|ep|ss)([1-9][0-9]{0,18})$")
+        .unwrap()
+        .captures(text)
+    {
+        let id = c[2].to_string();
+        return Ok(match (&c[1], course) {
+            ("av", _) => ContentRef::Archive(id),
+            ("ep", true) => ContentRef::CourseEpisode(id),
+            ("ep", false) => ContentRef::Episode(id),
+            (_, true) => ContentRef::CourseSeason(id),
+            _ => ContentRef::Season(id),
+        });
+    }
+    Err(Error::Invalid(
+        "支持 BV / av 号、视频、番剧和课程链接".into(),
+    ))
+}
+
+pub fn is_bilibili(url: &Url) -> bool {
+    url.scheme() == "https"
+        && url
+            .host_str()
+            .is_some_and(|h| h == "bilibili.com" || h.ends_with(".bilibili.com"))
+}
+
+pub fn sign_wbi(
+    mut params: BTreeMap<String, String>,
+    image: &str,
+    sub: &str,
+    timestamp: u64,
+) -> Result<String> {
+    if [image, sub]
+        .iter()
+        .any(|s| s.len() != 32 || !s.bytes().all(|b| b.is_ascii_alphanumeric()))
+    {
+        return Err(Error::Protocol("WBI 密钥格式不正确".into()));
+    }
+    let origin = format!("{image}{sub}").into_bytes();
+    let key: String = MIXIN[..32].iter().map(|&i| origin[i] as char).collect();
+    params.insert("wts".into(), timestamp.to_string());
+    let mut form = url::form_urlencoded::Serializer::new(String::new());
+    for (key, value) in params {
+        form.append_pair(
+            &key,
+            &value
+                .chars()
+                .filter(|c| !"!'()*".contains(*c))
+                .collect::<String>(),
+        );
+    }
+    let query = form.finish();
+    let digest = format!("{:x}", Md5::digest(format!("{query}{key}")));
+    Ok(format!("{query}&w_rid={digest}"))
+}
+
+#[derive(Clone)]
+pub struct Bilibili {
+    client: Client,
+    cookie: Arc<RwLock<String>>,
+    keys: Arc<Mutex<Option<(String, String)>>>,
+    qr_sessions: Arc<Mutex<BTreeMap<String, LoginSession>>>,
+}
+#[derive(Clone)]
+struct LoginSession {
+    client: Client,
+    jar: Arc<Jar>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct Session {
+    pub logged_in: bool,
+    pub name: String,
+    pub avatar: String,
+    pub mid: String,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QrLogin {
+    pub key: String,
+    pub url: String,
+}
+#[derive(Debug, Clone)]
+pub struct Stream {
+    pub audio_codec: String,
+    pub id: u32,
+    pub codec: u32,
+    pub urls: Vec<String>,
+    pub size: u64,
+}
+#[derive(Debug, Clone)]
+pub struct Playback {
+    pub video: Vec<Stream>,
+    pub audio: Vec<Stream>,
+    pub durl: Vec<Stream>,
+    pub quality: u32,
+    pub qualities: Vec<Quality>,
+}
+#[derive(Debug, Clone)]
+pub struct Subtitle {
+    pub language: String,
+    pub label: String,
+    pub url: String,
+}
+
+fn string(value: &Value, key: &str) -> String {
+    match &value[key] {
+        Value::String(s) => s.clone(),
+        Value::Number(n) => n.to_string(),
+        _ => String::new(),
+    }
+}
+fn number(value: &Value, key: &str) -> u64 {
+    value[key].as_u64().unwrap_or_default()
+}
+pub(crate) fn secure_resource_url(raw: &str) -> Result<String> {
+    let raw = if raw.starts_with("//") {
+        format!("https:{raw}")
+    } else {
+        raw.into()
+    };
+    let mut url = Url::parse(&raw).map_err(|_| Error::Protocol("资源地址不正确".into()))?;
+    if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none() {
+        return Err(Error::Protocol("资源地址必须使用 HTTPS".into()));
+    }
+    // Older API responses still contain http CDN URLs. Upgrade before any request.
+    url.set_scheme("https")
+        .map_err(|_| Error::Protocol("资源地址不正确".into()))?;
+    Ok(url.into())
+}
+fn required_data(value: Value) -> Result<Value> {
+    let code = value["code"]
+        .as_i64()
+        .ok_or_else(|| Error::Protocol("响应缺少 code".into()))?;
+    if code != 0 {
+        return Err(Error::Api {
+            code,
+            message: value["message"].as_str().unwrap_or("请求失败").into(),
+        });
+    }
+    value
+        .get("data")
+        .or_else(|| value.get("result"))
+        .filter(|v| !v.is_null())
+        .cloned()
+        .ok_or_else(|| Error::Protocol("响应缺少有效内容".into()))
+}
+
+impl Bilibili {
+    pub fn new(cookie: String) -> Result<Self> {
+        let client = Client::builder()
+            .user_agent(USER_AGENT)
+            .redirect(reqwest::redirect::Policy::none())
+            .connect_timeout(Duration::from_secs(15))
+            .timeout(Duration::from_secs(40))
+            .build()?;
+        Ok(Self {
+            client,
+            cookie: Arc::new(RwLock::new(cookie)),
+            keys: Arc::new(Mutex::new(None)),
+            qr_sessions: Arc::new(Mutex::new(BTreeMap::new())),
+        })
+    }
+    async fn response(&self, url: &str, cookie: &str) -> Result<Response> {
+        let parsed = Url::parse(url).map_err(|_| Error::Invalid("请求地址不正确".into()))?;
+        if !is_bilibili(&parsed) {
+            return Err(Error::Invalid("拒绝向非 Bilibili 地址发送账号凭据".into()));
+        }
+        let mut request = self
+            .client
+            .get(parsed)
+            .header("Referer", "https://www.bilibili.com/");
+        if !cookie.is_empty() {
+            request = request.header("Cookie", cookie);
+        }
+        Ok(request.send().await?.error_for_status()?)
+    }
+    pub async fn api(&self, path: &str, params: &[(&str, String)], signed: bool) -> Result<Value> {
+        let query = if signed {
+            let mut keys = self.keys.lock().await;
+            if keys.is_none() {
+                let cookie = self.cookie.read().await.clone();
+                let nav: Value = self
+                    .response("https://api.bilibili.com/x/web-interface/nav", &cookie)
+                    .await?
+                    .json()
+                    .await?;
+                let code = nav["code"].as_i64().unwrap_or(i64::MIN);
+                if code != 0 && code != -101 {
+                    return Err(Error::Api {
+                        code,
+                        message: "无法取得 WBI 密钥".into(),
+                    });
+                }
+                let key = |field: &str| -> Result<String> {
+                    let raw = nav["data"]["wbi_img"][field]
+                        .as_str()
+                        .ok_or_else(|| Error::Protocol("缺少 WBI 密钥".into()))?;
+                    let url =
+                        Url::parse(raw).map_err(|_| Error::Protocol("WBI 地址不正确".into()))?;
+                    let name = url
+                        .path_segments()
+                        .and_then(|mut p| p.next_back())
+                        .unwrap_or("");
+                    Ok(name.split('.').next().unwrap_or("").to_owned())
+                };
+                *keys = Some((key("img_url")?, key("sub_url")?));
+            }
+            let (image, sub) = keys.as_ref().unwrap();
+            sign_wbi(
+                params
+                    .iter()
+                    .map(|(k, v)| (k.to_string(), v.clone()))
+                    .collect(),
+                image,
+                sub,
+                now_ms() / 1000,
+            )?
+        } else {
+            url::form_urlencoded::Serializer::new(String::new())
+                .extend_pairs(params.iter().map(|(k, v)| (*k, v.as_str())))
+                .finish()
+        };
+        let cookie = self.cookie.read().await.clone();
+        let value: Value = self
+            .response(&format!("https://api.bilibili.com{path}?{query}"), &cookie)
+            .await?
+            .json()
+            .await?;
+        if signed && value["code"].as_i64() == Some(-403) {
+            *self.keys.lock().await = None;
+        }
+        required_data(value)
+    }
+    pub async fn session(&self) -> Result<Session> {
+        let cookie = self.cookie.read().await.clone();
+        if cookie.is_empty() {
+            return Ok(Session::default());
+        }
+        self.validate_cookie(&cookie).await
+    }
+    async fn validate_cookie(&self, cookie: &str) -> Result<Session> {
+        let data = required_data(
+            self.response("https://api.bilibili.com/x/web-interface/nav", cookie)
+                .await?
+                .json()
+                .await?,
+        )?;
+        if data["isLogin"] != true {
+            return Err(Error::Invalid("Cookie 未通过登录验证".into()));
+        }
+        if data["mid"].as_u64().filter(|n| *n > 0).is_none() {
+            return Err(Error::Protocol("登录响应缺少账号身份".into()));
+        }
+        Ok(Session {
+            logged_in: true,
+            name: string(&data, "uname"),
+            avatar: string(&data, "face"),
+            mid: string(&data, "mid"),
+        })
+    }
+    pub async fn verify_cookie(&self, cookie: &str) -> Result<Session> {
+        if cookie.contains(['\n', '\r']) {
+            return Err(Error::Invalid("请粘贴 Cookie header 的值".into()));
+        }
+        self.validate_cookie(
+            cookie
+                .trim()
+                .strip_prefix("Cookie:")
+                .unwrap_or(cookie)
+                .trim(),
+        )
+        .await
+    }
+    pub async fn set_cookie(&self, cookie: String) {
+        *self.cookie.write().await = cookie;
+    }
+    pub async fn cancel_qr(&self) {
+        self.qr_sessions.lock().await.clear();
+    }
+    pub async fn begin_qr(&self) -> Result<QrLogin> {
+        let jar = Arc::new(Jar::default());
+        let client = Client::builder()
+            .user_agent(USER_AGENT)
+            .redirect(reqwest::redirect::Policy::none())
+            .connect_timeout(Duration::from_secs(15))
+            .timeout(Duration::from_secs(40))
+            .cookie_provider(jar.clone())
+            .build()?;
+        let response = client
+            .get("https://passport.bilibili.com/x/passport-login/web/qrcode/generate")
+            .send()
+            .await?
+            .error_for_status()?;
+        let data = required_data(response.json().await?)?;
+        let key = string(&data, "qrcode_key");
+        let url = string(&data, "url");
+        if key.is_empty() || url.is_empty() {
+            return Err(Error::Protocol("二维码响应不完整".into()));
+        }
+        let mut sessions = self.qr_sessions.lock().await;
+        sessions.clear();
+        sessions.insert(key.clone(), LoginSession { client, jar });
+        Ok(QrLogin { key, url })
+    }
+    pub async fn poll_qr(&self, key: &str) -> Result<(u32, Option<String>)> {
+        let session = self
+            .qr_sessions
+            .lock()
+            .await
+            .get(key)
+            .cloned()
+            .ok_or_else(|| Error::Invalid("二维码会话已结束，请重新生成".into()))?;
+        let url = Url::parse_with_params(
+            "https://passport.bilibili.com/x/passport-login/web/qrcode/poll",
+            [("qrcode_key", key)],
+        )
+        .map_err(|_| Error::Invalid("二维码标识不正确".into()))?;
+        let response = session.client.get(url).send().await?.error_for_status()?;
+        let data = required_data(response.json().await?)?;
+        let code = data["code"]
+            .as_u64()
+            .ok_or_else(|| Error::Protocol("二维码状态缺失".into()))? as u32;
+        if code != 0 {
+            if code == 86038 {
+                self.qr_sessions.lock().await.remove(key);
+            }
+            return Ok((code, None));
+        }
+        if let Some(raw) = data["url"].as_str().filter(|s| !s.is_empty()) {
+            let mut callback =
+                Url::parse(raw).map_err(|_| Error::Protocol("登录回调地址不正确".into()))?;
+            let mut finished = false;
+            for _ in 0..5 {
+                if !is_bilibili(&callback) {
+                    return Err(Error::Protocol("登录回调不是可信 HTTPS 地址".into()));
+                }
+                // The isolated cookie jar enforces host/domain/path scopes at every hop.
+                let response = session
+                    .client
+                    .get(callback.clone())
+                    .send()
+                    .await?
+                    .error_for_status()?;
+                if !response.status().is_redirection() {
+                    finished = true;
+                    break;
+                }
+                let location = response
+                    .headers()
+                    .get("location")
+                    .and_then(|v| v.to_str().ok())
+                    .ok_or_else(|| Error::Protocol("登录跳转缺少地址".into()))?;
+                callback = callback
+                    .join(location)
+                    .map_err(|_| Error::Protocol("登录跳转地址不正确".into()))?;
+            }
+            if !finished {
+                return Err(Error::Protocol("登录回调跳转过多".into()));
+            }
+        }
+        let nav = Url::parse("https://api.bilibili.com/x/web-interface/nav").unwrap();
+        let cookie = session
+            .jar
+            .cookies(&nav)
+            .and_then(|value| value.to_str().ok().map(str::to_owned))
+            .ok_or_else(|| Error::Invalid("登录未返回可验证的 Cookie".into()))?;
+        self.validate_cookie(&cookie).await?;
+        self.qr_sessions.lock().await.remove(key);
+        Ok((0, Some(cookie)))
+    }
+
+    pub async fn resolve(&self, input: &str) -> Result<Content> {
+        let mut input = input.trim().to_owned();
+        if let Some(short) = share_link(&input)?
+            && short.host_str() == Some("b23.tv")
+        {
+            let response = self.client.get(short).send().await?;
+            input = response
+                .headers()
+                .get("location")
+                .and_then(|v| v.to_str().ok())
+                .ok_or_else(|| Error::Protocol("短链接没有返回跳转地址".into()))?
+                .to_owned();
+        }
+        let reference = parse_ref(&input)?;
+        let (path, key, id, kind, signed) = match reference {
+            ContentRef::Video(id) => ("/x/web-interface/wbi/view", "bvid", id, "video", true),
+            ContentRef::Archive(id) => ("/x/web-interface/wbi/view", "aid", id, "video", true),
+            ContentRef::Episode(id) => ("/pgc/view/web/season", "ep_id", id, "bangumi", false),
+            ContentRef::Season(id) => ("/pgc/view/web/season", "season_id", id, "bangumi", false),
+            ContentRef::CourseEpisode(id) => {
+                ("/pugv/view/web/season", "ep_id", id, "cheese", false)
+            }
+            ContentRef::CourseSeason(id) => {
+                ("/pugv/view/web/season", "season_id", id, "cheese", false)
+            }
+        };
+        let data = self.api(path, &[(key, id.clone())], signed).await?;
+        let mut content = content_from_response(&data, kind)?;
+        if key == "ep_id" {
+            let page = content
+                .pages
+                .iter()
+                .find(|page| page.episode_id == id)
+                .ok_or_else(|| Error::Invalid("链接指定的剧集不可用".into()))?;
+            content.preferred_cid = page.cid.clone();
+        } else if kind == "video"
+            && let Some(url) = share_link(&input)?
+            && let Some((_, part)) = url.query_pairs().find(|(k, _)| k == "p")
+        {
+            let number = part.parse::<usize>().ok().and_then(|n| n.checked_sub(1));
+            let p = number
+                .and_then(|n| data["pages"].get(n))
+                .ok_or_else(|| Error::Invalid("链接指定的分 P 不存在".into()))?;
+            content.preferred_cid = string(p, "cid");
+        }
+        Ok(content)
+    }
+
+    pub async fn playback(&self, page: &ContentPage, quality: u32) -> Result<Playback> {
+        let mut params = vec![
+            ("cid", page.cid.clone()),
+            ("qn", quality.to_string()),
+            ("fnval", "4048".into()),
+            ("fourk", "1".into()),
+        ];
+        let (path, signed) = match page.kind.as_str() {
+            "bangumi" => {
+                params.push(("ep_id", page.episode_id.clone()));
+                ("/pgc/player/web/v2/playurl", false)
+            }
+            "cheese" => {
+                params.push(("ep_id", page.episode_id.clone()));
+                ("/pugv/player/web/playurl", false)
+            }
+            _ => {
+                if page.bvid.is_empty() {
+                    params.push(("avid", page.aid.clone()));
+                } else {
+                    params.push(("bvid", page.bvid.clone()));
+                }
+                ("/x/player/wbi/playurl", true)
+            }
+        };
+        let data = self.api(path, &params, signed).await?;
+        let data = if page.kind == "bangumi" {
+            data.get("video_info")
+                .ok_or_else(|| Error::Protocol("番剧播放响应缺少 video_info".into()))?
+        } else {
+            &data
+        };
+        playback_from_response(data)
+    }
+
+    pub async fn subtitles(&self, page: &ContentPage) -> Result<Vec<Subtitle>> {
+        let data = self
+            .api(
+                "/x/player/wbi/v2",
+                &[
+                    ("aid", page.aid.clone()),
+                    ("bvid", page.bvid.clone()),
+                    ("cid", page.cid.clone()),
+                ],
+                true,
+            )
+            .await?;
+        let Some(items) = data["subtitle"]["subtitles"].as_array() else {
+            return Ok(Vec::new());
+        };
+        items
+            .iter()
+            .map(|item| {
+                let raw = string(item, "subtitle_url");
+                let url = secure_resource_url(&raw)?;
+                Ok(Subtitle {
+                    language: string(item, "lan"),
+                    label: string(item, "lan_doc"),
+                    url,
+                })
+            })
+            .collect()
+    }
+
+    pub async fn public_json(&self, url: &str) -> Result<Value> {
+        let url = Url::parse(url).map_err(|_| Error::Invalid("资源地址不正确".into()))?;
+        if url.scheme() != "https" {
+            return Err(Error::Invalid("资源必须使用 HTTPS".into()));
+        }
+        // CDN resources never inherit the API client's credentials.
+        let response = self.client.get(url).send().await?.error_for_status()?;
+        Ok(serde_json::from_slice(
+            &bounded_bytes(response, 16 * 1024 * 1024).await?,
+        )?)
+    }
+    pub async fn binary(&self, path: &str, params: &[(&str, String)]) -> Result<Vec<u8>> {
+        let url = Url::parse_with_params(
+            &format!("https://api.bilibili.com{path}"),
+            params.iter().map(|(k, v)| (*k, v.as_str())),
+        )
+        .map_err(|_| Error::Invalid("接口地址不正确".into()))?;
+        let cookie = self.cookie.read().await.clone();
+        let read = || async {
+            let response = self.response(url.as_str(), &cookie).await?;
+            bounded_bytes(response, 32 * 1024 * 1024).await
+        };
+        match read().await {
+            Err(Error::Network(error))
+                if error.is_timeout() || error.is_connect() || error.is_body() =>
+            {
+                read().await
+            }
+            other => other,
+        }
+    }
+    pub fn transfer_client(&self) -> Client {
+        self.client.clone()
+    }
+}
+
+pub fn content_from_response(data: &Value, kind: &str) -> Result<Content> {
+    let title = string(data, "title");
+    let cover = string(data, if kind == "video" { "pic" } else { "cover" });
+    let cover = if cover.is_empty() {
+        cover
+    } else {
+        secure_resource_url(&cover)?
+    };
+    if kind == "video"
+        && let Some(sections) = data["ugc_season"]["sections"].as_array()
+    {
+        let season = &data["ugc_season"];
+        let label = string(season, "title");
+        let label = if label.is_empty() {
+            title.clone()
+        } else {
+            label
+        };
+        let mut seen = std::collections::HashSet::new();
+        let mut entries = Vec::new();
+        for section in sections {
+            for ep in section["episodes"].as_array().into_iter().flatten() {
+                let pick = |key: &str| {
+                    [ep, &ep["arc"], &ep["page"]]
+                        .iter()
+                        .map(|source| string(source, key))
+                        .find(|id| !id.is_empty() && id != "0")
+                        .unwrap_or_default()
+                };
+                let aid = pick("aid");
+                let bvid = pick("bvid");
+                if aid.is_empty() && bvid.is_empty() {
+                    continue;
+                }
+                let pic = pick("pic");
+                let pic = if pic.is_empty() {
+                    cover.clone()
+                } else {
+                    secure_resource_url(&pic)?
+                };
+                let pages = ep["pages"]
+                    .as_array()
+                    .filter(|p| !p.is_empty())
+                    .map(Vec::as_slice)
+                    .unwrap_or_else(|| std::slice::from_ref(ep));
+                for page in pages {
+                    let mut cid = string(page, "cid");
+                    if cid.is_empty() {
+                        cid = pick("cid");
+                    }
+                    if cid.is_empty() || cid == "0" || !seen.insert(cid.clone()) {
+                        continue;
+                    }
+                    let mut name = pick("title");
+                    if pages.len() > 1 && !string(page, "part").is_empty() {
+                        name.push_str(&format!(" {}", string(page, "part")));
+                    }
+                    entries.push(ContentPage {
+                        cid,
+                        aid: aid.clone(),
+                        bvid: bvid.clone(),
+                        episode_id: String::new(),
+                        kind: kind.into(),
+                        index: entries.len() as u32 + 1,
+                        title: name,
+                        content_title: label.clone(),
+                        total_episodes: 0,
+                        duration: page["duration"]
+                            .as_u64()
+                            .unwrap_or_else(|| pick("duration").parse().unwrap_or_default()),
+                        cover: pic.clone(),
+                    });
+                }
+            }
+        }
+        let count = entries.len() as u32;
+        if count > 1
+            && entries.iter().any(|p| {
+                p.cid == string(data, "cid")
+                    || (!p.bvid.is_empty() && p.bvid == string(data, "bvid"))
+            })
+        {
+            for p in &mut entries {
+                p.total_episodes = count;
+            }
+            return Ok(Content {
+                preferred_cid: entries
+                    .iter()
+                    .find(|e| e.cid == string(data, "cid"))
+                    .or_else(|| entries.iter().find(|e| e.bvid == string(data, "bvid")))
+                    .map(|e| e.cid.clone())
+                    .unwrap_or_default(),
+                title: label,
+                cover,
+                description: string(season, "intro"),
+                pages: entries,
+            });
+        }
+    }
+    let items = data[if kind == "video" { "pages" } else { "episodes" }]
+        .as_array()
+        .ok_or_else(|| Error::Protocol("内容响应缺少分集列表".into()))?;
+    let mut pages = Vec::new();
+    for (index, item) in items.iter().enumerate() {
+        let cid = string(item, "cid");
+        if cid.is_empty() || cid == "0" {
+            continue;
+        }
+        let mut page_title = string(
+            item,
+            if kind == "video" {
+                "part"
+            } else {
+                "long_title"
+            },
+        );
+        if page_title.is_empty() {
+            page_title = string(item, "title");
+        }
+        if page_title.is_empty() {
+            page_title = title.clone();
+        }
+        pages.push(ContentPage {
+            cid,
+            aid: if kind == "video" {
+                string(data, "aid")
+            } else {
+                string(item, "aid")
+            },
+            bvid: if kind == "video" {
+                string(data, "bvid")
+            } else {
+                string(item, "bvid")
+            },
+            episode_id: if kind == "video" {
+                String::new()
+            } else {
+                string(item, "id")
+            },
+            kind: kind.into(),
+            index: index as u32 + 1,
+            title: page_title,
+            content_title: title.clone(),
+            total_episodes: items.len() as u32,
+            duration: number(item, "duration") / if kind == "video" { 1 } else { 1000 },
+            cover: if item["cover"].is_string() && !string(item, "cover").is_empty() {
+                secure_resource_url(&string(item, "cover"))?
+            } else {
+                cover.clone()
+            },
+        });
+    }
+    if title.is_empty() || pages.is_empty() {
+        return Err(Error::Protocol("内容响应缺少标题或有效分集".into()));
+    }
+    Ok(Content {
+        preferred_cid: String::new(),
+        title,
+        cover,
+        description: string(data, "desc"),
+        pages,
+    })
+}
+
+pub fn playback_from_response(data: &Value) -> Result<Playback> {
+    if data["is_preview"].as_bool() == Some(true) || data["is_preview"].as_u64() == Some(1) {
+        return Err(Error::Invalid(
+            "当前账号只能观看预览，无法下载完整内容".into(),
+        ));
+    }
+    fn protected(v: &Value) -> bool {
+        [
+            "is_drm",
+            "isDrm",
+            "drm",
+            "drm_type",
+            "drmType",
+            "widevine_pssh",
+            "widevinePssh",
+            "pssh",
+        ]
+        .iter()
+        .any(|key| match &v[*key] {
+            Value::Bool(b) => *b,
+            Value::Number(n) => n.as_u64() != Some(0),
+            Value::String(s) => !matches!(s.as_str(), "" | "0" | "false" | "none"),
+            _ => false,
+        })
+    }
+    let drm = || Error::Invalid("此内容受 DRM 保护，无法下载受保护的媒体轨道".into());
+    if protected(data) || protected(&data["dash"]) {
+        return Err(drm());
+    }
+    fn streams(values: Option<&Vec<Value>>) -> Result<Vec<Stream>> {
+        values
+            .into_iter()
+            .flatten()
+            .filter_map(|v| {
+                if protected(v) {
+                    return None;
+                }
+                let primary = v["baseUrl"]
+                    .as_str()
+                    .or_else(|| v["base_url"].as_str())
+                    .or_else(|| v["url"].as_str())?;
+                let mut urls = vec![primary.to_owned()];
+                if let Some(backup) = v["backupUrl"]
+                    .as_array()
+                    .or_else(|| v["backup_url"].as_array())
+                {
+                    urls.extend(backup.iter().filter_map(|u| u.as_str().map(str::to_owned)));
+                }
+                let urls = urls
+                    .iter()
+                    .map(|url| secure_resource_url(url))
+                    .collect::<Result<Vec<_>>>();
+                let codecs = string(v, "codecs").to_ascii_lowercase();
+                let audio_codec = if codecs.contains("flac") || number(v, "id") == 30251 {
+                    "flac"
+                } else if codecs.contains("ec-3")
+                    || codecs.contains("eac3")
+                    || number(v, "id") == 30250
+                {
+                    "eac3"
+                } else {
+                    "aac"
+                };
+                Some(urls.map(|urls| Stream {
+                    audio_codec: audio_codec.into(),
+                    id: number(v, "id") as u32,
+                    codec: number(v, "codecid") as u32,
+                    urls,
+                    size: number(v, "size"),
+                }))
+            })
+            .collect()
+    }
+    let video = streams(data["dash"]["video"].as_array())?;
+    let mut audio = streams(data["dash"]["audio"].as_array())?;
+    audio.extend(streams(data["dash"]["dolby"]["audio"].as_array())?);
+    if let Some(flac) = data["dash"]["flac"]["audio"].as_object() {
+        audio.extend(streams(Some(&vec![Value::Object(flac.clone())]))?);
+    }
+    let durl = streams(data["durl"].as_array())?;
+    for (items, missing) in [
+        (&data["dash"]["video"], video.is_empty()),
+        (&data["dash"]["audio"], audio.is_empty()),
+        (&data["durl"], true),
+    ] {
+        if missing
+            && items
+                .as_array()
+                .is_some_and(|list| list.iter().any(protected))
+        {
+            return Err(drm());
+        }
+    }
+    let quality = number(data, "quality") as u32;
+    let quality_name = |id: u32| -> String {
+        if let Some(formats) = data["support_formats"].as_array()
+            && let Some(format) = formats.iter().find(|f| number(f, "quality") as u32 == id)
+        {
+            let label = string(format, "new_description");
+            if !label.is_empty() {
+                return label;
+            }
+        }
+        match id {
+            127 => "8K",
+            126 => "杜比视界",
+            125 => "HDR",
+            122 => "大视界 4K",
+            120 => "4K",
+            116 => "1080P 60帧",
+            112 => "1080P 高码率",
+            80 => "1080P",
+            74 => "720P 60帧",
+            64 => "720P",
+            32 => "480P",
+            16 => "360P",
+            _ => "其他画质",
+        }
+        .into()
+    };
+    let mut qualities: Vec<Quality> = video
+        .iter()
+        .map(|s| Quality {
+            id: s.id,
+            label: quality_name(s.id),
+            codec: s.codec,
+            codec_label: match s.codec {
+                7 => "AVC",
+                12 => "HEVC",
+                13 => "AV1",
+                _ => "视频",
+            }
+            .into(),
+        })
+        .collect();
+    if video.is_empty() && !durl.is_empty() {
+        qualities.push(Quality {
+            id: quality,
+            label: quality_name(quality),
+            codec: 0,
+            codec_label: "DURL".into(),
+        });
+    }
+    qualities.sort_by_key(|q| (std::cmp::Reverse(q.id), q.codec));
+    qualities.dedup_by_key(|q| (q.id, q.codec));
+    if video.is_empty() && audio.is_empty() && durl.is_empty() {
+        return Err(Error::Protocol("未找到可下载的媒体流".into()));
+    }
+    Ok(Playback {
+        video,
+        audio,
+        durl,
+        quality,
+        qualities,
+    })
+}
+
+pub(crate) async fn bounded_bytes(mut response: Response, limit: usize) -> Result<Vec<u8>> {
+    let oversized = || Error::Protocol("资源响应过大".into());
+    if response
+        .content_length()
+        .is_some_and(|size| size > limit as u64)
+    {
+        return Err(oversized());
+    }
+    let mut data = Vec::new();
+    while let Some(chunk) = tokio::time::timeout(Duration::from_secs(20), response.chunk())
+        .await
+        .map_err(|_| Error::Protocol("资源读取超时".into()))??
+    {
+        if chunk.len() > limit - data.len() {
+            return Err(oversized());
+        }
+        data.extend_from_slice(&chunk);
+    }
+    Ok(data)
+}

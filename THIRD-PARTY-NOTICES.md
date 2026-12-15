@@ -1,0 +1,47 @@
+# 第三方项目与许可
+
+## DownKyiCore
+
+DownKyi Native 在 Rust 与 NSH 上重写了 [DownKyiCore](https://github.com/crazysmile-PhD/downkyicore) 的部分功能，参考其内容解析、分段传输、任务恢复和媒体处理行为。感谢 DownKyiCore 和原版哔哩下载姬的开发者与贡献者。
+
+本项目的 [GPL v3 许可文本](LICENSE) 与 [DownKyiCore 参考版本的许可证](https://github.com/crazysmile-PhD/downkyicore/blob/bb7cc2a2953b4c557d2b16babf0da31d00e0086d/LICENSE) 一致。
+
+## 框架与媒体工具
+
+| 项目 | 用途 | 许可声明 |
+| --- | --- | --- |
+| [NSH](https://github.com/longbridge/nsh/tree/v0.9.0) | Rust 和 TSX 运行时、桌面宿主与基础控件 | Apache-2.0 |
+| [Turso](https://github.com/tursodatabase/turso) | 本地嵌入式数据库 | MIT |
+| [FFmpeg 9.1](https://github.com/FFmpeg/FFmpeg/tree/n9.1) | 独立的 `ffmpeg` 与 `ffprobe` 可执行文件 | [FFmpeg 许可说明](https://github.com/FFmpeg/FFmpeg/blob/n9.1/LICENSE.md) |
+
+[Cargo.lock](Cargo.lock) 记录 Rust 工作区的依赖版本。各依赖的许可声明可在对应软件包的清单或许可文件中查询。
+
+[媒体构建脚本](scripts/build-ffmpeg) 从 [FFmpeg 源码归档](https://github.com/FFmpeg/FFmpeg/archive/refs/tags/n9.1.tar.gz) 构建工具。macOS 应用包在 `Contents/Resources/ffmpeg/` 下提供 LGPL v2.1 文本、源码地址、SHA-512 校验值和构建说明。
+
+## BBDown
+
+[DownKyiCore 的第三方声明](https://github.com/crazysmile-PhD/downkyicore/blob/bb7cc2a2953b4c557d2b16babf0da31d00e0086d/THIRD-PARTY-NOTICES.md) 说明其 HTTP 分段下载流程参考了 [BBDown](https://github.com/aliveranme/BBDown/tree/10e1049aaa11abab81a01c4b18a2996ab2ad815b)。这里保留该部分的原始许可声明。
+
+MIT License
+
+Copyright (c) 2020 nilaoda
+
+Copyright (c) 2025 AliverAnme
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

@@ -1,0 +1,11 @@
+{
+  "name": "DownKyi",
+  "id": "app.downkyi.native",
+  "version": "0.1.0",
+  "build": 1,
+  "rust": ".",
+  "window": {
+    "defaultSize": { "width": 1100, "height": 760 },
+    "minSize": { "width": 840, "height": 600 }
+  }
+}
