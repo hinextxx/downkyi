@@ -1,0 +1,99 @@
+name: Build macOS
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  macos:
+    name: macOS (Apple Silicon)
+    runs-on: macos-26
+    timeout-minutes: 90
+    env:
+      RUSTUP_TOOLCHAIN: 1.100.0
+      NSH_VERSION: 0.9.0
+      DOWNKYI_DEBUG_INFO: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Rust and NSH
+        shell: bash
+        run: |
+          test "$(uname -m)" = arm64
+          echo "DOWNKYI_WORK_ROOT=$RUNNER_TEMP/downkyi" >> "$GITHUB_ENV"
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --no-self-update
+          rustc --version
+
+          grep -Fx "nsh-core = \"=$NSH_VERSION\"" Cargo.toml
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 --connect-timeout 20 --max-time 300 \
+            "https://github.com/longbridge/nsh/releases/download/v$NSH_VERSION/nsh-macos-arm64.tar.gz" \
+            -o nsh.tar.gz
+          echo "eed54ce5bdcafee33fcc99d63203b5bfcae478cb805c72df35c8b65aa27a9913  nsh.tar.gz" | shasum -a 256 -c -
+          tar -xzf nsh.tar.gz
+          "$RUNNER_TEMP/nsh/bin/nsh" --version
+          echo "$RUNNER_TEMP/nsh/bin" >> "$GITHUB_PATH"
+
+      - name: Cache Cargo dependencies
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ runner.temp }}/downkyi/cache/cargo/registry/cache
+            ${{ runner.temp }}/downkyi/cache/cargo/registry/index
+            ${{ runner.temp }}/downkyi/build/cargo
+          key: cargo-macos-26-${{ runner.arch }}-${{ env.RUSTUP_TOOLCHAIN }}-${{ env.NSH_VERSION }}-${{ hashFiles('Cargo.lock', '**/Cargo.toml') }}
+
+      - name: Check Rust and TypeScript
+        run: |
+          ./scripts/dev cargo fetch --locked --target aarch64-apple-darwin
+          ./scripts/dev check
+          git diff --exit-code -- Cargo.lock
+
+      - name: Build the UI
+        run: ./scripts/dev build
+
+      - name: Run NSH UI tests
+        run: ./scripts/dev test
+
+      - name: Cache FFmpeg and ffprobe
+        if: github.event_name != 'pull_request'
+        id: ffmpeg
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ runner.temp }}/downkyi/tools/ffmpeg/bin
+            ${{ runner.temp }}/downkyi/tools/ffmpeg/LICENSE
+          key: ffmpeg-macos-26-${{ runner.arch }}-${{ hashFiles('scripts/build-ffmpeg') }}
+
+      - name: Build FFmpeg and ffprobe
+        if: github.event_name != 'pull_request' && steps.ffmpeg.outputs.cache-hit != 'true'
+        run: |
+          ./scripts/build-ffmpeg || {
+            tail -n 60 "$DOWNKYI_WORK_ROOT"/debug/logs/ffmpeg-*.log
+            exit 1
+          }
+
+      - name: Package and verify DownKyi.app
+        if: github.event_name != 'pull_request'
+        run: ./scripts/dev package
+
+      - name: Upload verified ZIP
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: ${{ runner.temp }}/downkyi/build/package/DownKyi-macos-arm64.zip
+          archive: false
+          if-no-files-found: error
+          retention-days: 14

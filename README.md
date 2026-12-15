@@ -23,6 +23,12 @@
 
 应用使用本地嵌入式 [Turso](https://github.com/tursodatabase/turso) 保存任务和设置。macOS 默认数据目录为 `~/Library/Application Support/DownKyiNative`，登录凭据保存在系统钥匙串中。其他平台的登录仅在当前会话中有效。
 
+## 下载 macOS 测试构建
+
+打开 [Actions → Build macOS](https://github.com/hinextxx/downkyi/actions/workflows/macos.yml)，选择最近一次成功的 `main` 推送或手动构建，在 **Artifacts** 中下载 `DownKyi-macos-arm64.zip`。构建产物保留 14 天，适用于 Apple Silicon，内含 FFmpeg 和 ffprobe。应用使用 ad hoc 签名，未经 Apple 公证。
+
+推送到 `main` 或点击 **Run workflow** 会执行检查、界面构建、NSH 界面测试和打包校验。面向 `main` 的 PR 只运行检查、界面构建和测试。工作流不会创建 GitHub Release。
+
 ## 从源码运行
 
 macOS 开发需要 Xcode Command Line Tools、支持 Rust 2024 edition 的稳定工具链和 [NSH 0.9.0](https://github.com/longbridge/nsh/releases/tag/v0.9.0)。请确保 `nsh` 在 `PATH` 中，版本与 [Cargo.toml](Cargo.toml) 的 `nsh-core` 一致。
