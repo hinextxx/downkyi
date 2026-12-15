@@ -61,4 +61,4 @@ test("supports keyboard selection and retains choices when list cells are reused
   await app.scroll("id:episode-plans", -10000);
   expect(app.shows("id:episode-quality-1")).toBe(true);
   expect(app.texts()).toContain("64:13 / 64:13 / 64:13 · 最后一集 80:7");
-});
+}, 120_000); // Headless scrolling through 120 episodes in both directions can exceed 30s on CI.

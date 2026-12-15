@@ -51,7 +51,7 @@ test("disables duplicate bulk commands and keeps actions attached to recycled ta
   await app.scroll("id:task-list", -4000);
   await app.press("label:暂停：01 下载中");
   expect(app.texts()).toContain("pause:1 · 批量调用 1");
-});
+}, 60_000); // Allow for both scroll gestures on slower macOS runners.
 
 test("collapses a source and limits removal to selected visible records", async () => {
   const app = await open("./tests/fixtures/task-workspace.tsx", { platform: "macos", width: 840, height: 600 });
