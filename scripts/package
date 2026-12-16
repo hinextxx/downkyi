@@ -20,6 +20,15 @@ cd "$repo_dir"
 nsh package --target macos --out "$work_dir/build/package" "$@"
 app="$work_dir/build/package/DownKyi.app"
 resources="$app/Contents/Resources"
+minimum="$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$app/Contents/Info.plist")"
+for binary in "$app/Contents/MacOS/DownKyi" "$ffmpeg_dir/bin/ffmpeg" "$ffmpeg_dir/bin/ffprobe"; do
+  target="$(xcrun vtool -show-build "$binary" | awk '$1=="minos" {print $2}')"
+  echo "$(basename "$binary") targets macOS $target"
+  if [[ "$target" != "$minimum" ]]; then
+    echo "Expected macOS $minimum for $(basename "$binary"). Check the NSH host and rebuild with scripts/build-ffmpeg." >&2
+    exit 1
+  fi
+done
 mkdir -p "$resources/ffmpeg"
 cp "$ffmpeg_dir/bin/ffmpeg" "$ffmpeg_dir/bin/ffprobe" "$resources/ffmpeg/"
 cp "$ffmpeg_dir/LICENSE" "$resources/ffmpeg/LICENSE"

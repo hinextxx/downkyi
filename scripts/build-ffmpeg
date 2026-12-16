@@ -12,7 +12,9 @@ fi
 actual="$(shasum -a 512 "$archive" | awk '{print $1}')"
 [[ "$actual" == "$expected" ]] || { echo 'FFmpeg source checksum mismatch' >&2; exit 1; }
 source_dir="$work_dir/tools/FFmpeg-n9.1"
-build_dir="$work_dir/build/ffmpeg-9.1"
+# Match the deployment target of NSH's macOS host, independent of the build SDK.
+export MACOSX_DEPLOYMENT_TARGET=14.0
+build_dir="$work_dir/build/ffmpeg-9.1-macos-$MACOSX_DEPLOYMENT_TARGET"
 prefix="$work_dir/tools/ffmpeg"
 mkdir -p "$build_dir" "$prefix" "$work_dir/debug/logs"
 if [[ ! -d "$source_dir" ]]; then tar -xzf "$archive" -C "$work_dir/tools"; fi
