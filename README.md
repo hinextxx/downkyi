@@ -40,14 +40,14 @@
 
 ## 安装与使用
 
-从 [最新 Release](https://github.com/hinextxx/downkyi/releases/latest) 获取正式版。`v0.1.0` 仅提供 Apple Silicon 版本。要试用其他平台，请在 [Build desktop](https://github.com/hinextxx/downkyi/actions/workflows/build.yml) 选择成功的 `main` 构建，从 **Artifacts** 下载对应文件。所有包均内置 FFmpeg 和 ffprobe。
+按系统和处理器选择下方的[最新正式版](https://github.com/hinextxx/downkyi/releases/latest)。所有安装包均内置 FFmpeg 和 ffprobe。
 
-| 平台 | 构建产物 | 使用方法 |
+| 平台 | 下载 | 使用方法 |
 | --- | --- | --- |
-| macOS 14+ · Apple Silicon（M 系列） | `DownKyi-macos-arm64.dmg` | 打开 DMG，把左侧的 DownKyi 拖到右侧的「应用程序」，再推出磁盘映像 |
-| macOS 14+ · Intel（x86_64） | `DownKyi-macos-x86_64.dmg` | 同上 |
-| Windows · x64 | `DownKyi-windows-x86_64.zip` | 完整解压，保留同目录资源，运行 `DownKyi.exe` |
-| Linux · x64 | `DownKyi-linux-x86_64.tar.gz` | 在 Ubuntu 24.04 桌面环境解压，运行 `./DownKyi/DownKyi`，需 GTK 4 |
+| macOS 14+ · Apple Silicon（M 系列） | [DownKyi-macos-arm64.dmg](https://github.com/hinextxx/downkyi/releases/latest/download/DownKyi-macos-arm64.dmg) | 打开 DMG，把左侧的 DownKyi 拖到右侧的「应用程序」，再推出磁盘映像 |
+| macOS 14+ · Intel（x86_64） | [DownKyi-macos-x86_64.dmg](https://github.com/hinextxx/downkyi/releases/latest/download/DownKyi-macos-x86_64.dmg) | 同上 |
+| Windows · x64 | [DownKyi-windows-x86_64.zip](https://github.com/hinextxx/downkyi/releases/latest/download/DownKyi-windows-x86_64.zip) | 完整解压，保留同目录资源，运行 `DownKyi.exe` |
+| Linux · x64 | [DownKyi-linux-x86_64.tar.gz](https://github.com/hinextxx/downkyi/releases/latest/download/DownKyi-linux-x86_64.tar.gz) | 在 Ubuntu 24.04 桌面环境解压，运行 `./DownKyi/DownKyi`，需 GTK 4 |
 
 打开「新建下载」，粘贴链接并点击「解析内容」。选择分集、画质、格式和要保存的内容，点击「加入下载任务」。在「下载任务」中查看进度或打开文件夹。
 
