@@ -18,14 +18,15 @@ concurrency:
 jobs:
   publish:
     if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    # Mount both DMGs read-only and verify their signatures and architectures.
+    runs-on: macos-26
+    timeout-minutes: 15
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
       TAG: ${{ inputs.tag }}
       ARCHIVES: >-
-        DownKyi-macos-arm64.zip DownKyi-macos-x86_64.zip
+        DownKyi-macos-arm64.dmg DownKyi-macos-x86_64.dmg
         DownKyi-windows-x86_64.zip DownKyi-linux-x86_64.tar.gz
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -59,7 +60,7 @@ jobs:
             id=$(jq -er .id <<< "$artifact")
             digest=$(jq -er '.digest | ltrimstr("sha256:")' <<< "$artifact")
             gh api "repos/$GH_REPO/actions/artifacts/$id/zip" > "$archive"
-            echo "$digest  $archive" | sha256sum --check
+            echo "$digest  $archive" | shasum -a 256 --check
           done
           python3 scripts/verify-release.py "$TAG" "${archives[@]}" > ffmpeg-source.txt
           echo "BUILD_RUN=$run_id" >> "$GITHUB_ENV"
@@ -72,9 +73,9 @@ jobs:
           [[ "$url" =~ ^https://github\.com/FFmpeg/FFmpeg/archive/refs/tags/(n[0-9.]+)\.tar\.gz$ ]]
           src="FFmpeg-${BASH_REMATCH[1]}.tar.gz"
           curl -fsSL --retry 3 --max-time 180 "$url" -o "$src"
-          echo "$digest  $src" | sha512sum --check
+          echo "$digest  $src" | shasum -a 512 --check
           read -ra archives <<< "$ARCHIVES"
-          sha256sum "${archives[@]}" "$src" > SHA256SUMS
+          shasum -a 256 "${archives[@]}" "$src" > SHA256SUMS
           echo "FFMPEG_SOURCE=$src" >> "$GITHUB_ENV"
 
       - name: Publish the verified assets

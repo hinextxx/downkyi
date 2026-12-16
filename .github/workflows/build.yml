@@ -56,6 +56,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends clang libclang-dev libgtk-4-dev libwebkitgtk-6.0-dev zlib1g-dev nasm xvfb xauth dbus-x11
+          sudo apt-get clean
 
       - name: Set up Rust and NSH
         env:
@@ -105,8 +106,17 @@ jobs:
       - name: Build the UI
         run: ./scripts/dev build
 
-      - name: Run NSH UI tests
+      # Every existing headless test opens a simulated macOS window. Compile
+      # that host once. Smoke-test the actual packaged runner on every OS.
+      - name: Run shared NSH UI tests
+        if: matrix.target == 'macos-arm64'
         run: ./scripts/dev test
+
+      - name: Free Linux check intermediates before the release build
+        if: runner.os == 'Linux' && github.event_name != 'pull_request'
+        run: |
+          ./scripts/dev cargo clean --profile dev
+          df -h "$RUNNER_TEMP"
 
       - name: Cache FFmpeg and ffprobe
         if: github.event_name != 'pull_request'
@@ -165,7 +175,7 @@ jobs:
         if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          path: ${{ runner.temp }}/downkyi/build/package/DownKyi-${{ matrix.target }}.${{ runner.os == 'Linux' && 'tar.gz' || 'zip' }}
+          path: ${{ runner.temp }}/downkyi/build/package/DownKyi-${{ matrix.target }}.${{ runner.os == 'macOS' && 'dmg' || runner.os == 'Linux' && 'tar.gz' || 'zip' }}
           archive: false
           if-no-files-found: error
           retention-days: 14

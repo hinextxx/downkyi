@@ -6,43 +6,38 @@ import sys
 import tarfile
 import zipfile
 
-
-def read_manifest(archive, name):
-    if isinstance(archive, tarfile.TarFile):
-        member = archive.getmember(name)
-        if not member.isfile():
-            raise ValueError(f"Not a file: {name}")
-        return archive.extractfile(member).read()
-    return archive.read(name)
+from dmg import mounted
 
 
 def inspect(path, tag):
-    mac = path.name.startswith("DownKyi-macos-")
-    suffix = ".exe" if "windows" in path.name else ""
-    with (tarfile.open(path, "r:gz") if path.name.endswith(".tar.gz") else zipfile.ZipFile(path)) as archive:
-        if mac:
-            resources = "DownKyi.app/Contents/Resources/"
-            runner = "DownKyi.app/Contents/MacOS/DownKyi"
-            info = plistlib.loads(read_manifest(archive, "DownKyi.app/Contents/Info.plist"))
-            version = info["CFBundleShortVersionString"]
-        else:
-            resources = "DownKyi/"
-            runner = resources + "DownKyi" + suffix
-            version = json.loads(read_manifest(archive, resources + "nsh/app.json"))["version"]
-        if f"v{version}" != tag:
-            raise ValueError(f"{path} contains {version}, expected {tag}")
-        required = [runner, resources + "LICENSE", resources + "THIRD-PARTY-NOTICES.md",
-                    resources + "ffmpeg/LICENSE", resources + "ffmpeg/ffmpeg" + suffix,
-                    resources + "ffmpeg/ffprobe" + suffix]
-        if isinstance(archive, tarfile.TarFile):
-            for name in required:
-                if not archive.getmember(name).size:
+    if path.suffix == ".dmg":
+        with mounted(path) as app:
+            contents = app / "Contents"
+            version = plistlib.loads((contents / "Info.plist").read_bytes())["CFBundleShortVersionString"]
+            resources = contents / "Resources"
+            for name in ("LICENSE", "THIRD-PARTY-NOTICES.md", "ffmpeg/LICENSE"):
+                if not (resources / name).stat().st_size:
                     raise ValueError(f"Empty file in {path}: {name}")
-        else:
-            for name in required:
-                if not archive.getinfo(name).file_size:
-                    raise ValueError(f"Empty file in {path}: {name}")
-        return read_manifest(archive, resources + "ffmpeg/SOURCE.txt")
+            source = (resources / "ffmpeg/SOURCE.txt").read_bytes()
+    else:
+        windows = path.suffix == ".zip"
+        suffix = ".exe" if windows else ""
+        with (zipfile.ZipFile(path) if windows else tarfile.open(path, "r:gz")) as archive:
+            def read(name):
+                name = "DownKyi/" + name
+                return archive.read(name) if windows else archive.extractfile(name).read()
+
+            version = json.loads(read("nsh/app.json"))["version"]
+            source = read("ffmpeg/SOURCE.txt")
+            for name in ("DownKyi" + suffix, "nsh/bundle.nshc", "LICENSE", "THIRD-PARTY-NOTICES.md",
+                         "ffmpeg/LICENSE", "ffmpeg/ffmpeg" + suffix, "ffmpeg/ffprobe" + suffix):
+                entry = "DownKyi/" + name
+                size = archive.getinfo(entry).file_size if windows else archive.getmember(entry).size
+                if not size:
+                    raise ValueError(f"Empty file in {path}: {entry}")
+    if f"v{version}" != tag:
+        raise ValueError(f"{path} contains {version}, expected {tag}")
+    return source
 
 
 if __name__ == "__main__":

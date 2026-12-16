@@ -32,7 +32,7 @@ cd downkyi
 | 目录 | 内容 |
 | --- | --- |
 | `build/cargo`、`build/nsh`、`build/nsh-fixtures` | 编译产物、生成的类型和测试宿主 |
-| `build/bundle`、`build/package` | 界面包、macOS 应用和 ZIP |
+| `build/bundle`、`build/package` | 界面包、应用目录和各平台的 DMG、ZIP 或 tar.gz |
 | `cache`、`tools`、`tmp` | 依赖缓存、媒体工具和临时文件 |
 | `debug` | 独立的开发数据库、下载输出和日志 |
 
@@ -47,7 +47,7 @@ cd downkyi
 ./scripts/dev app                   # 使用隔离数据目录运行打包的应用
 ```
 
-macOS 包内含 FFmpeg、ffprobe 和许可文件。打包脚本使用本地 ad hoc 签名，并在解包后验证签名和工具可执行性。打包时会检查主程序、FFmpeg 和 ffprobe 的 macOS 部署目标是否与应用清单一致。生成的 ZIP 未经 Apple 公证。
+macOS 打包需要 Python 3.11 或更高版本。脚本在工作目录的独立环境中安装固定版本的 [dmgbuild 依赖](../scripts/dmg-requirements.txt)，可用 `DOWNKYI_PYTHON` 指定解释器。Apple Silicon 和 Intel 分别构建单架构 DMG。脚本只读挂载映像，检查 Finder 布局、`/Applications` 快捷方式、应用签名、主程序和媒体工具的架构。应用使用 ad hoc 签名，未经 Apple 公证。
 
 ## 下载诊断
 
@@ -68,7 +68,7 @@ work_dir="$(./scripts/dev root)"
 
 ## 持续集成与发布
 
-[Build desktop](../.github/workflows/build.yml) 在 Apple Silicon、Intel Mac、Windows x64 和 Linux x64 上分别运行。面向 `main` 的 PR 会检查 Rust 与 TypeScript、构建界面并运行 NSH 界面测试。推送到 `main` 和手动运行还会从源码构建媒体工具、打包、解压并启动应用，验证本地数据库初始化和视频读写。各平台独立缓存 Cargo 和媒体工具。Artifacts 保留 14 天。
+[Build desktop](../.github/workflows/build.yml) 在 Apple Silicon、Intel Mac、Windows x64 和 Linux x64 上分别检查 Rust 与 TypeScript 并构建界面。现有 NSH 无界面测试均模拟 macOS，在 Apple Silicon 上运行一次。推送到 `main` 和手动运行还会在四个平台上分别从源码构建媒体工具、打包并启动包内的应用，验证本地数据库初始化和视频读写。各平台独立缓存 Cargo 和媒体工具。Artifacts 保留 14 天。
 
 - Intel Mac 构建 FFmpeg 需要新版 NASM。
 - Linux 使用 Ubuntu 24.04，依赖 GTK 4、Clang、NASM 和 zlib，启动检查使用 Xvfb。

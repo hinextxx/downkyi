@@ -44,8 +44,8 @@
 
 | 平台 | 构建产物 | 使用方法 |
 | --- | --- | --- |
-| macOS 14+ · Apple Silicon | `DownKyi-macos-arm64.zip` | 解压后将 `DownKyi.app` 拖入「应用程序」 |
-| macOS 14+ · Intel | `DownKyi-macos-x86_64.zip` | 同上 |
+| macOS 14+ · Apple Silicon（M 系列） | `DownKyi-macos-arm64.dmg` | 打开 DMG，把左侧的 DownKyi 拖到右侧的「应用程序」，再推出磁盘映像 |
+| macOS 14+ · Intel（x86_64） | `DownKyi-macos-x86_64.dmg` | 同上 |
 | Windows · x64 | `DownKyi-windows-x86_64.zip` | 完整解压，保留同目录资源，运行 `DownKyi.exe` |
 | Linux · x64 | `DownKyi-linux-x86_64.tar.gz` | 在 Ubuntu 24.04 桌面环境解压，运行 `./DownKyi/DownKyi`，需 GTK 4 |
 

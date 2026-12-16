@@ -27,6 +27,12 @@ for tool in ffmpeg ffprobe; do
 done
 
 cd "$repo_dir"
+if [[ "$platform" == macos ]]; then
+  mkdir -p "$work_dir/build/dmg"
+  icon="$work_dir/build/dmg/DownKyi.png"
+  sips -s format png -z 1024 1024 docs/images/mark.svg --out "$icon"
+  set -- --icon "$icon" "$@"
+fi
 nsh package --target "$platform" --out "$out" "$@"
 app="$out/DownKyi"
 resources="$app"
@@ -75,9 +81,18 @@ case "$platform" in
     done
     codesign --force --sign - "$app"
     codesign --verify --deep --strict "$app"
-    archive="$archive.zip"
-    ditto -c -k --keepParent "$app" "$archive"
-    ditto -x -k "$archive" "$verify_dir"
+    archive="$archive.dmg"
+    venv="$work_dir/tools/dmgbuild-2"
+    if [[ ! -x "$venv/bin/python" ]]; then
+      python="${DOWNKYI_PYTHON:-python3}"
+      if ! "$python" -c 'import sys; sys.exit(sys.version_info < (3, 11))' && command -v brew >/dev/null; then
+        python="$(brew --prefix)/bin/python3"
+      fi
+      "$python" -m venv "$venv"
+    fi
+    "$venv/bin/python" -m pip install --disable-pip-version-check --only-binary=:all: \
+      --require-hashes -r scripts/dmg-requirements.txt
+    "$venv/bin/python" scripts/dmg.py "$app" "$archive" "$verify_dir"
     codesign --verify --deep --strict "$verify_dir/DownKyi.app"
     tools="$verify_dir/DownKyi.app/Contents/Resources/ffmpeg"
     ;;
