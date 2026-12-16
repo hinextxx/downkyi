@@ -25,7 +25,7 @@ if version != config["version"]:
 
 env = dict(os.environ, DOWNKYI_DATA_DIR=str(root / "data"), DOWNKYI_OUTPUT_DIR=str(root / "media"))
 # Don't let Git, MSYS2 or the runner's own FFmpeg mask missing DLLs.
-env["PATH"] = os.path.join(env["SystemRoot"], "System32") if suffix else "/usr/bin:/bin"
+env["PATH"] = os.path.join(os.environ["SYSTEMROOT"], "System32") if suffix else "/usr/bin:/bin"
 tools = resources / "ffmpeg"
 sample = root / "sample.mp4"
 subprocess.run([tools / ("ffmpeg" + suffix), "-nostdin", "-v", "error", "-f", "lavfi",
