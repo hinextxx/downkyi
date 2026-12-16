@@ -70,10 +70,6 @@ work_dir="$(./scripts/dev root)"
 
 发布步骤如下。
 
-1. 让 `nsh.json` 和 Cargo 清单中的应用版本保持一致，在 `docs/releases/v版本号.md` 中写好发布说明。更新 README 的截图和 Star 快照。
+1. 让 `nsh.json` 和 Cargo 清单中的应用版本保持一致，在 `docs/releases/v版本号.md` 中写好发布说明。界面有变化时，更新 README 的截图。
 2. 推送到 `main`，等待本次提交的 **Build macOS** 成功。
 3. 在 [Publish macOS](https://github.com/hinextxx/downkyi/actions/workflows/release.yml) 选择 `main`，点击 **Run workflow**，输入带 `v` 的版本号。工作流只接受当前提交通过检查的推送构建，核对 ZIP、应用版本和 FFmpeg 源码校验值后创建标签和 Release。
-
-### 更新 Star 走势图
-
-在仓库根目录，使用已登录且能访问仓库的 GitHub CLI 和 Python 3 运行 `python3 scripts/star-history.py`。脚本读取当前仍标星的用户的标星时间，按 UTC 日期累计，只把日期和数量写入 [SVG](images/star-history.svg)。取消标星的历史不会计入。更新后随文档一并提交即可。

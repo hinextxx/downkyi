@@ -64,11 +64,11 @@ cd downkyi
 
 [开发指南](docs/development.md) 介绍工作目录、界面测试、构建、打包和发布流程。任务与设置默认存放在 `~/Library/Application Support/DownKyiNative`。反馈问题时请附上系统版本和复现步骤，隐去个人目录、Cookie 和登录信息。
 
-## Star 走势
+## Star History
 
-[![按 UTC 日期累计的 GitHub Star 快照](docs/images/star-history.svg)](https://github.com/hinextxx/downkyi/stargazers)
+[![Star History Chart](https://api.star-history.com/chart?repos=hinextxx/downkyi&type=date)](https://star-history.com/#hinextxx/downkyi&type=date)
 
-<sub>按当前仍标星的用户统计，随版本更新快照。点击图表查看 GitHub 上的最新列表。</sub>
+<sub><a href="https://github.com/hinextxx/downkyi/stargazers">在 GitHub 查看 Star 列表</a></sub>
 
 ## 致谢与许可
 
