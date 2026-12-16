@@ -5,16 +5,32 @@ work_dir="$("$repo_dir/scripts/dev" root)"
 archive="$work_dir/tools/FFmpeg-n9.1.tar.gz"
 mkdir -p "$work_dir/tools" "$work_dir/tmp"
 expected=07f011a15b40b3620dddd438be595952858c10868c799a50fda2adc14dbf605a47fe2819db387d9bf6fbf960b7182b6f1648bd933b5bf62f6f6db7153a0fe822
-if [[ ! -f "$archive" || "$(shasum -a 512 "$archive" | awk '{print $1}')" != "$expected" ]]; then
+checksum() {
+  if command -v sha512sum >/dev/null; then sha512sum "$1"; else shasum -a 512 "$1"; fi | awk '{print $1}'
+}
+if [[ ! -f "$archive" || "$(checksum "$archive")" != "$expected" ]]; then
   curl -fsSL --retry 2 --connect-timeout 15 --max-time 600 \
     https://github.com/FFmpeg/FFmpeg/archive/refs/tags/n9.1.tar.gz -o "$archive"
 fi
-actual="$(shasum -a 512 "$archive" | awk '{print $1}')"
+actual="$(checksum "$archive")"
 [[ "$actual" == "$expected" ]] || { echo 'FFmpeg source checksum mismatch' >&2; exit 1; }
 source_dir="$work_dir/tools/FFmpeg-n9.1"
-# Match the deployment target of NSH's macOS host, independent of the build SDK.
-export MACOSX_DEPLOYMENT_TARGET=14.0
-build_dir="$work_dir/build/ffmpeg-9.1-macos-$MACOSX_DEPLOYMENT_TARGET"
+case "$(uname -s)" in
+  Darwin)
+    # Match NSH's macOS host, independent of the build SDK.
+    export MACOSX_DEPLOYMENT_TARGET=14.0
+    platform="macos-$MACOSX_DEPLOYMENT_TARGET"
+    options=(--enable-videotoolbox --enable-audiotoolbox)
+    ;;
+  Linux) platform=linux; options=(--enable-pic) ;;
+  MINGW*|MSYS*)
+    [[ "${MSYSTEM:-}" == UCRT64 ]] || { echo 'Use MSYS2 UCRT64 to build Windows media tools.' >&2; exit 1; }
+    platform=windows
+    options=(--target-os=mingw32 --arch=x86_64 --extra-ldflags=-static)
+    ;;
+  *) echo 'Unsupported FFmpeg build host.' >&2; exit 1 ;;
+esac
+build_dir="$work_dir/build/ffmpeg-9.1-$platform"
 prefix="$work_dir/tools/ffmpeg"
 mkdir -p "$build_dir" "$prefix" "$work_dir/debug/logs"
 if [[ ! -d "$source_dir" ]]; then tar -xzf "$archive" -C "$work_dir/tools"; fi
@@ -23,9 +39,9 @@ export TMPDIR="$work_dir/tmp"
 "$source_dir/configure" --prefix="$prefix" --disable-autodetect --disable-ffplay \
   --disable-doc --disable-debug --enable-optimizations --optflags=-O3 --enable-stripping \
   --disable-network --disable-shared --enable-static \
-  --enable-zlib --enable-videotoolbox --enable-audiotoolbox > "$work_dir/debug/logs/ffmpeg-configure.log" 2>&1
-make -j 6 > "$work_dir/debug/logs/ffmpeg-build.log" 2>&1
+  --enable-zlib "${options[@]}" > "$work_dir/debug/logs/ffmpeg-configure.log" 2>&1
+make -j "${FFMPEG_JOBS:-6}" > "$work_dir/debug/logs/ffmpeg-build.log" 2>&1
 make install > "$work_dir/debug/logs/ffmpeg-install.log" 2>&1
 cp "$source_dir/COPYING.LGPLv2.1" "$prefix/LICENSE"
-"$prefix/bin/ffmpeg" -version | head -3
-"$prefix/bin/ffprobe" -version | head -1
+"$prefix/bin/ffmpeg" -version | sed -n '1,3p'
+"$prefix/bin/ffprobe" -version | sed -n '1p'

@@ -1,0 +1,171 @@
+name: Build desktop
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: macos-arm64
+            runner: macos-26
+            rust: aarch64-apple-darwin
+            sha256: eed54ce5bdcafee33fcc99d63203b5bfcae478cb805c72df35c8b65aa27a9913
+          - target: macos-x86_64
+            runner: macos-26-intel
+            rust: x86_64-apple-darwin
+            sha256: e27d99b9fc0570549ad4589099aa2162baebabd48396e5487ceb6a462c3ee061
+          - target: linux-x86_64
+            runner: ubuntu-24.04
+            rust: x86_64-unknown-linux-gnu
+            sha256: d6fd87bed647299bafbe81da9b1f5d65a035e4c8af420a237c285cbd632cd200
+          - target: windows-x86_64
+            runner: windows-2025
+            rust: x86_64-pc-windows-msvc
+            sha256: 2fded0e8d9634a81e4d9cabba297a7e1a17786664f318eb19851c873e856a8c4
+    defaults:
+      run:
+        shell: bash
+    env:
+      RUSTUP_TOOLCHAIN: 1.100.0
+      NSH_VERSION: 0.9.0
+      DOWNKYI_DEBUG_INFO: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install GTK and Linux build tools
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang libclang-dev libgtk-4-dev libwebkitgtk-6.0-dev zlib1g-dev nasm xvfb xauth dbus-x11
+
+      - name: Set up Rust and NSH
+        env:
+          NSH_TARGET: ${{ matrix.target }}
+          NSH_SHA256: ${{ matrix.sha256 }}
+        run: |
+          echo "DOWNKYI_WORK_ROOT=$RUNNER_TEMP/downkyi" >> "$GITHUB_ENV"
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --no-self-update
+          rustc -vV | grep -Fx "host: ${{ matrix.rust }}"
+          grep -Fx "nsh-core = \"=$NSH_VERSION\"" Cargo.toml
+          cd "$RUNNER_TEMP"
+          extension=tar.gz
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            extension=zip
+            echo "RUSTC=$(rustup which rustc)" >> "$GITHUB_ENV"
+            echo "RUST_MIN_STACK=268435456" >> "$GITHUB_ENV"
+            echo 'LIBCLANG_PATH=C:\Program Files\LLVM\bin' >> "$GITHUB_ENV"
+          fi
+          curl -fsSL --retry 3 --connect-timeout 20 --max-time 300 \
+            "https://github.com/longbridge/nsh/releases/download/v$NSH_VERSION/nsh-$NSH_TARGET.$extension" -o "nsh.$extension"
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            echo "$NSH_SHA256  nsh.zip" | sha256sum -c -
+            unzip -q nsh.zip
+            echo "$(cygpath -w "$PWD/nsh/bin")" >> "$GITHUB_PATH"
+          else
+            echo "$NSH_SHA256  nsh.tar.gz" | shasum -a 256 -c -
+            tar -xzf nsh.tar.gz
+            echo "$PWD/nsh/bin" >> "$GITHUB_PATH"
+          fi
+          ./nsh/bin/nsh --version
+
+      - name: Cache Cargo dependencies
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ runner.temp }}/downkyi/cache/cargo/registry/cache
+            ${{ runner.temp }}/downkyi/cache/cargo/registry/index
+            ${{ runner.temp }}/downkyi/build/cargo
+          key: cargo-${{ matrix.runner }}-${{ runner.arch }}-${{ env.RUSTUP_TOOLCHAIN }}-${{ env.NSH_VERSION }}-${{ hashFiles('Cargo.lock', '**/Cargo.toml') }}
+
+      - name: Check Rust and TypeScript
+        run: |
+          ./scripts/dev cargo fetch --locked --target "${{ matrix.rust }}"
+          ./scripts/dev check
+          git diff --exit-code -- Cargo.lock
+
+      - name: Build the UI
+        run: ./scripts/dev build
+
+      - name: Run NSH UI tests
+        run: ./scripts/dev test
+
+      - name: Cache FFmpeg and ffprobe
+        if: github.event_name != 'pull_request'
+        id: ffmpeg
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ runner.temp }}/downkyi/tools/ffmpeg/bin
+            ${{ runner.temp }}/downkyi/tools/ffmpeg/LICENSE
+          key: ffmpeg-${{ matrix.runner }}-${{ runner.arch }}-${{ hashFiles('scripts/build-ffmpeg') }}
+
+      - name: Install NASM on Intel Mac
+        if: matrix.target == 'macos-x86_64' && github.event_name != 'pull_request' && steps.ffmpeg.outputs.cache-hit != 'true'
+        run: |
+          brew list nasm >/dev/null 2>&1 || brew install nasm
+          echo "$(brew --prefix nasm)/bin" >> "$GITHUB_PATH"
+
+      - name: Install Windows media build tools
+        if: runner.os == 'Windows' && github.event_name != 'pull_request' && steps.ffmpeg.outputs.cache-hit != 'true'
+        uses: msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c # v2
+        with:
+          msystem: UCRT64
+          install: >-
+            make diffutils tar gzip curl
+            mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-nasm mingw-w64-ucrt-x86_64-zlib
+
+      - name: Build FFmpeg and ffprobe (Windows)
+        if: runner.os == 'Windows' && github.event_name != 'pull_request' && steps.ffmpeg.outputs.cache-hit != 'true'
+        shell: msys2 {0}
+        run: FFMPEG_JOBS=4 ./scripts/build-ffmpeg
+
+      - name: Build FFmpeg and ffprobe (macOS and Linux)
+        if: runner.os != 'Windows' && github.event_name != 'pull_request' && steps.ffmpeg.outputs.cache-hit != 'true'
+        env:
+          FFMPEG_JOBS: '4'
+        run: ./scripts/build-ffmpeg
+
+      - name: Show media build errors
+        if: failure()
+        run: |
+          logs="$(./scripts/dev root)/debug/logs"
+          if [[ -e "$logs/ffmpeg-configure.log" ]]; then tail -n 60 "$logs"/ffmpeg-*.log; fi
+
+      - name: Package and smoke-test the extracted application
+        if: github.event_name != 'pull_request'
+        env:
+          DOWNKYI_SMOKE_TEST: '1'
+        run: |
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            dbus-run-session -- xvfb-run -a ./scripts/dev package
+          else
+            ./scripts/dev package
+          fi
+
+      - name: Upload verified application
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: ${{ runner.temp }}/downkyi/build/package/DownKyi-${{ matrix.target }}.${{ runner.os == 'Linux' && 'tar.gz' || 'zip' }}
+          archive: false
+          if-no-files-found: error
+          retention-days: 14

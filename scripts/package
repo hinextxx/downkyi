@@ -2,66 +2,109 @@
 set -euo pipefail
 repo_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 work_dir="$("$repo_dir/scripts/dev" root)"
+out="$work_dir/build/package"
 ffmpeg_dir="$work_dir/tools/ffmpeg"
-[[ -x "$ffmpeg_dir/bin/ffmpeg" && -x "$ffmpeg_dir/bin/ffprobe" ]] || {
-  echo 'Build the private media tools with scripts/build-ffmpeg first.' >&2; exit 1;
-}
-configuration="$("$ffmpeg_dir/bin/ffmpeg" -buildconf 2>&1)"
+arch="$(uname -m)"
+suffix=
+case "$(uname -s)" in
+  Darwin) platform=macos ;;
+  Linux) platform=linux ;;
+  MINGW*|MSYS*) platform=windows; suffix=.exe ;;
+  *) echo 'Unsupported package host.' >&2; exit 1 ;;
+esac
+
 for tool in ffmpeg ffprobe; do
-  version="$("$ffmpeg_dir/bin/$tool" -version)"
+  binary="$ffmpeg_dir/bin/$tool$suffix"
+  [[ -x "$binary" ]] || { echo "Missing $tool. Run scripts/build-ffmpeg first." >&2; exit 1; }
+  version="$("$binary" -version)"
   [[ "$version" == "$tool version 9.1 "* || "$version" == "$tool version n9.1 "* ]] || {
     echo "Expected $tool 9.1. Run scripts/build-ffmpeg first." >&2; exit 1;
   }
-done
-if [[ "$configuration" != *--enable-zlib* || "$configuration" != *--disable-debug* || "$configuration" == *--disable-optimizations* ]]; then
-  echo 'FFmpeg must be a Release build with debugging disabled and optimizations enabled.' >&2; exit 1
-fi
-cd "$repo_dir"
-nsh package --target macos --out "$work_dir/build/package" "$@"
-app="$work_dir/build/package/DownKyi.app"
-resources="$app/Contents/Resources"
-minimum="$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$app/Contents/Info.plist")"
-for binary in "$app/Contents/MacOS/DownKyi" "$ffmpeg_dir/bin/ffmpeg" "$ffmpeg_dir/bin/ffprobe"; do
-  target="$(xcrun vtool -show-build "$binary" | awk '$1=="minos" {print $2}')"
-  echo "$(basename "$binary") targets macOS $target"
-  if [[ "$target" != "$minimum" ]]; then
-    echo "Expected macOS $minimum for $(basename "$binary"). Check the NSH host and rebuild with scripts/build-ffmpeg." >&2
-    exit 1
+  configuration="$("$binary" -buildconf 2>&1)"
+  if [[ "$configuration" != *--enable-zlib* || "$configuration" != *--disable-debug* || "$configuration" == *--disable-optimizations* ]]; then
+    echo "$tool must be a Release build with zlib enabled." >&2; exit 1
   fi
 done
+
+cd "$repo_dir"
+nsh package --target "$platform" --out "$out" "$@"
+app="$out/DownKyi"
+resources="$app"
+if [[ "$platform" == macos ]]; then
+  app="$out/DownKyi.app"
+  resources="$app/Contents/Resources"
+  minimum="$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$app/Contents/Info.plist")"
+  for binary in "$app/Contents/MacOS/DownKyi" "$ffmpeg_dir/bin/ffmpeg" "$ffmpeg_dir/bin/ffprobe"; do
+    target="$(xcrun vtool -show-build "$binary" | awk '$1=="minos" {print $2}')"
+    echo "$(basename "$binary") targets macOS $target"
+    if [[ "$target" != "$minimum" ]]; then
+      echo "Expected macOS $minimum for $(basename "$binary"). Check the NSH host and rebuild with scripts/build-ffmpeg." >&2
+      exit 1
+    fi
+  done
+fi
+
+# The NSH archive is created before these files are installed. Only upload
+# the platform-specific archive assembled and tested below.
 mkdir -p "$resources/ffmpeg"
-cp "$ffmpeg_dir/bin/ffmpeg" "$ffmpeg_dir/bin/ffprobe" "$resources/ffmpeg/"
+cp "$ffmpeg_dir/bin/ffmpeg$suffix" "$ffmpeg_dir/bin/ffprobe$suffix" "$resources/ffmpeg/"
 cp "$ffmpeg_dir/LICENSE" "$resources/ffmpeg/LICENSE"
-cp "$repo_dir/LICENSE" "$resources/LICENSE"
-cp "$repo_dir/THIRD-PARTY-NOTICES.md" "$resources/THIRD-PARTY-NOTICES.md"
+cp "$repo_dir/LICENSE" "$repo_dir/THIRD-PARTY-NOTICES.md" "$resources/"
 cat > "$resources/ffmpeg/SOURCE.txt" <<'SOURCE'
 FFmpeg 9.1
 https://github.com/FFmpeg/FFmpeg/archive/refs/tags/n9.1.tar.gz
 SHA-512: 07f011a15b40b3620dddd438be595952858c10868c799a50fda2adc14dbf605a47fe2819db387d9bf6fbf960b7182b6f1648bd933b5bf62f6f6db7153a0fe822
-Built with macOS system zlib using scripts/build-ffmpeg from the DownKyi Native source tree.
-Release: -O3, debugging disabled, static FFmpeg libraries; only macOS system frameworks and libraries are needed.
+Built with zlib using scripts/build-ffmpeg from the DownKyi Native source tree.
+Release: -O3, debugging disabled, static FFmpeg libraries.
 SOURCE
-for tool in ffmpeg ffprobe; do
-  while IFS= read -r dependency; do
-    case "$dependency" in
-      /System/Library/*|/usr/lib/*) ;;
-      *) echo "Non-system dependency in $tool: $dependency" >&2; exit 1 ;;
-    esac
-  done < <(otool -L "$resources/ffmpeg/$tool" | awk 'NR > 1 { print $1 }')
-  "$resources/ffmpeg/$tool" -version > "$work_dir/debug/logs/package-$tool.log"
-done
-codesign --force --sign - "$resources/ffmpeg/ffmpeg"
-codesign --force --sign - "$resources/ffmpeg/ffprobe"
-codesign --force --sign - "$app"
-codesign --verify --deep --strict "$app"
-archive="$work_dir/build/package/DownKyi-macos-$(uname -m).zip"
-ditto -c -k --keepParent "$app" "$archive"
+
 verify_dir="$(mktemp -d "$work_dir/tmp/package-check.XXXXXX")"
 trap 'rm -rf "$verify_dir"' EXIT
-ditto -x -k "$archive" "$verify_dir"
-codesign --verify --deep --strict "$verify_dir/DownKyi.app"
+archive="$out/DownKyi-$platform-$arch"
+tools="$verify_dir/DownKyi/ffmpeg"
+case "$platform" in
+  macos)
+    for tool in ffmpeg ffprobe; do
+      while IFS= read -r dependency; do
+        case "$dependency" in
+          /System/Library/*|/usr/lib/*) ;;
+          *) echo "Non-system dependency in $tool: $dependency" >&2; exit 1 ;;
+        esac
+      done < <(otool -L "$resources/ffmpeg/$tool" | awk 'NR > 1 { print $1 }')
+      codesign --force --sign - "$resources/ffmpeg/$tool"
+    done
+    codesign --force --sign - "$app"
+    codesign --verify --deep --strict "$app"
+    archive="$archive.zip"
+    ditto -c -k --keepParent "$app" "$archive"
+    ditto -x -k "$archive" "$verify_dir"
+    codesign --verify --deep --strict "$verify_dir/DownKyi.app"
+    tools="$verify_dir/DownKyi.app/Contents/Resources/ffmpeg"
+    ;;
+  linux)
+    archive="$archive.tar.gz"
+    tar -czf "$archive" -C "$out" DownKyi
+    tar -xzf "$archive" -C "$verify_dir"
+    ;;
+  windows)
+    archive="$archive.zip"
+    (cd "$out" && python -m zipfile -c "$archive" DownKyi)
+    python -m zipfile -e "$archive" "$verify_dir"
+    ;;
+esac
+
+if [[ "$platform" != macos ]]; then
+  test -s "$verify_dir/DownKyi/DownKyi$suffix"
+  test -s "$verify_dir/DownKyi/nsh/bundle.nshc"
+  test -s "$verify_dir/DownKyi/nsh/app.json"
+fi
 for tool in ffmpeg ffprobe; do
-  env PATH=/usr/bin:/bin "$verify_dir/DownKyi.app/Contents/Resources/ffmpeg/$tool" -version > "$work_dir/debug/logs/archive-$tool.log"
+  env PATH=/usr/bin:/bin "$tools/$tool$suffix" -version > "$work_dir/debug/logs/archive-$tool.log"
 done
+if [[ "${DOWNKYI_SMOKE_TEST:-0}" == 1 ]]; then
+  python=python3
+  if [[ "$platform" == windows ]]; then python=python; fi
+  "$python" scripts/smoke-package.py "$verify_dir"
+fi
 echo "Packaged app: $app"
 echo "Verified archive: $archive"

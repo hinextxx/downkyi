@@ -2,17 +2,18 @@
   <img src="docs/images/mark.svg" width="84" alt="">
 </p>
 <h1 align="center">DownKyi Native</h1>
-<p align="center">为 macOS 设计的哔哩哔哩下载工具。一次选好整剧画质和编码，也能逐集调整。</p>
+<p align="center">哔哩哔哩桌面下载工具。一次选好整剧画质和编码，也能逐集调整。</p>
 
 <p align="center">
-  <a href="https://github.com/hinextxx/downkyi/actions/workflows/macos.yml"><img alt="macOS 构建状态" src="https://github.com/hinextxx/downkyi/actions/workflows/macos.yml/badge.svg?branch=main"></a>
-  <a href="https://github.com/hinextxx/downkyi/releases/latest"><img alt="macOS Apple Silicon" src="https://img.shields.io/badge/macOS-Apple%20Silicon-2563ae?logo=apple"></a>
+  <a href="https://github.com/hinextxx/downkyi/actions/workflows/build.yml"><img alt="桌面构建状态" src="https://github.com/hinextxx/downkyi/actions/workflows/build.yml/badge.svg?branch=main"></a>
+  <a href="https://github.com/hinextxx/downkyi/actions/workflows/build.yml"><img alt="macOS · Windows · Linux" src="https://img.shields.io/badge/macOS-Windows%20%7C%20Linux-2563ae"></a>
   <a href="https://github.com/longbridge/nsh"><img alt="Rust + NSH" src="https://img.shields.io/badge/Rust-NSH-087e8b?logo=rust"></a>
   <a href="LICENSE"><img alt="GPL-3.0-only" src="https://img.shields.io/badge/license-GPL--3.0--only-525b70"></a>
 </p>
 
 <p align="center">
-  <strong><a href="https://github.com/hinextxx/downkyi/releases/latest/download/DownKyi-macos-arm64.zip">下载 macOS 版 ↓</a></strong>
+  <strong><a href="https://github.com/hinextxx/downkyi/releases/latest">下载正式版 ↓</a></strong>
+  &nbsp;·&nbsp; <a href="https://github.com/hinextxx/downkyi/actions/workflows/build.yml">多平台构建</a>
   &nbsp;·&nbsp; <a href="https://github.com/hinextxx/downkyi/releases">版本记录</a>
   &nbsp;·&nbsp; <a href="docs/development.md">开发指南</a>
   &nbsp;·&nbsp; <a href="https://github.com/hinextxx/downkyi/issues">反馈问题</a>
@@ -39,20 +40,25 @@
 
 ## 安装与使用
 
-当前提供 **Apple Silicon（M 系列）** 版本，部署目标为 macOS 14.0。暂未提供 Intel Mac、Windows 或 Linux 安装包。
+从 [最新 Release](https://github.com/hinextxx/downkyi/releases/latest) 获取正式版。`v0.1.0` 仅提供 Apple Silicon 版本。要试用其他平台，请在 [Build desktop](https://github.com/hinextxx/downkyi/actions/workflows/build.yml) 选择成功的 `main` 构建，从 **Artifacts** 下载对应文件。所有包均内置 FFmpeg 和 ffprobe。
 
-1. 从 [最新 Release](https://github.com/hinextxx/downkyi/releases/latest) 下载 `DownKyi-macos-arm64.zip`。内含 FFmpeg 和 ffprobe，无需另装媒体工具。
-2. 解压并将 `DownKyi.app` 拖入「应用程序」。打开后按 <kbd>⌘</kbd> + <kbd>N</kbd> 新建下载，粘贴链接并点击「解析内容」。
-3. 选择分集、画质、格式和要保存的内容，点击「加入下载任务」。在「下载任务」中查看进度或打开文件夹。
+| 平台 | 构建产物 | 使用方法 |
+| --- | --- | --- |
+| macOS 14+ · Apple Silicon | `DownKyi-macos-arm64.zip` | 解压后将 `DownKyi.app` 拖入「应用程序」 |
+| macOS 14+ · Intel | `DownKyi-macos-x86_64.zip` | 同上 |
+| Windows · x64 | `DownKyi-windows-x86_64.zip` | 完整解压，保留同目录资源，运行 `DownKyi.exe` |
+| Linux · x64 | `DownKyi-linux-x86_64.tar.gz` | 在 Ubuntu 24.04 桌面环境解压，运行 `./DownKyi/DownKyi`，需 GTK 4 |
+
+打开「新建下载」，粘贴链接并点击「解析内容」。选择分集、画质、格式和要保存的内容，点击「加入下载任务」。在「下载任务」中查看进度或打开文件夹。
 
 > [!IMPORTANT]
-> 应用使用 ad hoc 签名，未经 Apple 公证，macOS 可能阻止首次打开。可以在下载目录运行 `shasum -a 256 DownKyi-macos-arm64.zip`，对照同一版本的 `SHA256SUMS` 校验文件。
+> macOS 版本使用 ad hoc 签名，未经 Apple 公证。Windows 版本未签名。系统可能阻止首次打开。正式版可对照同一版本的 `SHA256SUMS` 校验文件。Windows 和 Linux 的账号登录仅在当前会话有效。
 
 仅下载你有权获取的内容。画质、音轨和字幕取决于来源与账号权限。如果某集的画质失效，可以在「下载任务」中确认改用最高可用画质，也可以在设置中开启自动切换。
 
 ## 从源码运行
 
-需要 Xcode Command Line Tools、支持 Rust 2024 edition 的稳定工具链和 [NSH 0.9.0](https://github.com/longbridge/nsh/releases/tag/v0.9.0)。
+以下以 macOS 为例，需要 Xcode Command Line Tools、支持 Rust 2024 edition 的稳定工具链和 [NSH 0.9.0](https://github.com/longbridge/nsh/releases/tag/v0.9.0)。
 
 ```sh
 git clone https://github.com/hinextxx/downkyi.git
@@ -62,7 +68,7 @@ cd downkyi
 ./scripts/dev run
 ```
 
-[开发指南](docs/development.md) 介绍工作目录、界面测试、构建、打包和发布流程。任务与设置默认存放在 `~/Library/Application Support/DownKyiNative`。反馈问题时请附上系统版本和复现步骤，隐去个人目录、Cookie 和登录信息。
+[开发指南](docs/development.md) 介绍工作目录、界面测试、构建、打包和发布流程。反馈问题时请附上系统版本和复现步骤，隐去个人目录、Cookie 和登录信息。
 
 ## Star History
 

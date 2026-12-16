@@ -1,4 +1,4 @@
-name: Publish macOS
+name: Publish desktop
 
 on:
   workflow_dispatch:
@@ -13,7 +13,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: publish-macos
+  group: publish-desktop
 
 jobs:
   publish:
@@ -24,7 +24,9 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
       TAG: ${{ inputs.tag }}
-      ARCHIVE: DownKyi-macos-arm64.zip
+      ARCHIVES: >-
+        DownKyi-macos-arm64.zip DownKyi-macos-x86_64.zip
+        DownKyi-windows-x86_64.zip DownKyi-linux-x86_64.tar.gz
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -44,39 +46,35 @@ jobs:
       - name: Retrieve the successful main build for this commit
         shell: bash
         run: |
-          run_id=$(gh run list --workflow macos.yml --branch main --event push \
+          run_id=$(gh run list --workflow build.yml --branch main --event push \
             --commit "$GITHUB_SHA" --status success --limit 1 --json databaseId --jq '.[0].databaseId')
           if [[ ! "$run_id" =~ ^[0-9]+$ ]]; then
-            echo "::error::Wait for Build macOS to succeed on $GITHUB_SHA before publishing"
+            echo "::error::Wait for Build desktop to succeed on $GITHUB_SHA before publishing"
             exit 1
           fi
-          artifact=$(gh api "repos/$GH_REPO/actions/runs/$run_id/artifacts" \
-            | jq -ce --arg file "$ARCHIVE" '.artifacts[] | select(.name == $file and .expired == false)')
-          id=$(jq -er .id <<< "$artifact")
-          digest=$(jq -er '.digest | ltrimstr("sha256:")' <<< "$artifact")
-          gh api "repos/$GH_REPO/actions/artifacts/$id/zip" > "$ARCHIVE"
-          echo "$digest  $ARCHIVE" | sha256sum --check
-          unzip -tq "$ARCHIVE"
-          python3 - <<'PY'
-          import os, plistlib, zipfile
-          with zipfile.ZipFile(os.environ["ARCHIVE"]) as archive:
-              info = plistlib.loads(archive.read("DownKyi.app/Contents/Info.plist"))
-              if "v" + info["CFBundleShortVersionString"] != os.environ["TAG"]:
-                  raise SystemExit("App version and tag differ")
-          PY
+          read -ra archives <<< "$ARCHIVES"
+          gh api "repos/$GH_REPO/actions/runs/$run_id/artifacts" > artifacts.json
+          for archive in "${archives[@]}"; do
+            artifact=$(jq -ce --arg file "$archive" '.artifacts[] | select(.name == $file and .expired == false)' artifacts.json)
+            id=$(jq -er .id <<< "$artifact")
+            digest=$(jq -er '.digest | ltrimstr("sha256:")' <<< "$artifact")
+            gh api "repos/$GH_REPO/actions/artifacts/$id/zip" > "$archive"
+            echo "$digest  $archive" | sha256sum --check
+          done
+          python3 scripts/verify-release.py "$TAG" "${archives[@]}" > ffmpeg-source.txt
           echo "BUILD_RUN=$run_id" >> "$GITHUB_ENV"
 
       - name: Verify the corresponding FFmpeg sources
         shell: bash
         run: |
-          unzip -p "$ARCHIVE" DownKyi.app/Contents/Resources/ffmpeg/SOURCE.txt > ffmpeg-source.txt
           url=$(sed -n '2p' ffmpeg-source.txt)
           digest=$(sed -n 's/^SHA-512: //p' ffmpeg-source.txt)
           [[ "$url" =~ ^https://github\.com/FFmpeg/FFmpeg/archive/refs/tags/(n[0-9.]+)\.tar\.gz$ ]]
           src="FFmpeg-${BASH_REMATCH[1]}.tar.gz"
           curl -fsSL --retry 3 --max-time 180 "$url" -o "$src"
           echo "$digest  $src" | sha512sum --check
-          sha256sum "$ARCHIVE" "$src" > SHA256SUMS
+          read -ra archives <<< "$ARCHIVES"
+          sha256sum "${archives[@]}" "$src" > SHA256SUMS
           echo "FFMPEG_SOURCE=$src" >> "$GITHUB_ENV"
 
       - name: Publish the verified assets
@@ -84,5 +82,6 @@ jobs:
           cp "docs/releases/$TAG.md" release.md
           echo >> release.md
           echo "[构建记录](https://github.com/$GH_REPO/actions/runs/$BUILD_RUN) · [源代码](https://github.com/$GH_REPO/tree/$GITHUB_SHA)" >> release.md
+          read -ra archives <<< "$ARCHIVES"
           gh release create "$TAG" --target "$GITHUB_SHA" --title "DownKyi Native $TAG" \
-            --notes-file release.md "$ARCHIVE" SHA256SUMS "$FFMPEG_SOURCE"
+            --notes-file release.md "${archives[@]}" SHA256SUMS "$FFMPEG_SOURCE"

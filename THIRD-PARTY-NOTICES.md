@@ -16,7 +16,7 @@ DownKyi Native 在 Rust 与 NSH 上重写了 [DownKyiCore](https://github.com/cr
 
 [Cargo.lock](Cargo.lock) 记录 Rust 工作区的依赖版本。各依赖的许可声明可在对应软件包的清单或许可文件中查询。
 
-[媒体构建脚本](scripts/build-ffmpeg) 从 [FFmpeg 源码归档](https://github.com/FFmpeg/FFmpeg/archive/refs/tags/n9.1.tar.gz) 构建工具。macOS 应用包在 `Contents/Resources/ffmpeg/` 下提供 LGPL v2.1 文本、源码地址、SHA-512 校验值和构建说明。
+[媒体构建脚本](scripts/build-ffmpeg) 从 [FFmpeg 源码归档](https://github.com/FFmpeg/FFmpeg/archive/refs/tags/n9.1.tar.gz) 构建工具。LGPL v2.1 文本、源码地址、SHA-512 校验值和构建说明位于 macOS 应用包的 `Contents/Resources/ffmpeg/`，或 Windows、Linux 可执行文件旁的 `ffmpeg/`。
 
 ## BBDown
 
