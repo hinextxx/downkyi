@@ -9,7 +9,7 @@ suffix=
 case "$(uname -s)" in
   Darwin) platform=macos ;;
   Linux) platform=linux ;;
-  MINGW*|MSYS*) platform=windows; suffix=.exe ;;
+  MINGW*|MSYS*|CYGWIN*) platform=windows; suffix=.exe ;;
   *) echo 'Unsupported package host.' >&2; exit 1 ;;
 esac
 

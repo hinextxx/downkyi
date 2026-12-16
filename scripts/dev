@@ -11,7 +11,7 @@ if [[ -z "$work_dir" ]]; then
     work_dir="${XDG_DATA_HOME:-$HOME/.local/share}/downkyi-dev"
   fi
 fi
-if [[ "$OSTYPE" == msys* ]]; then
+if command -v cygpath >/dev/null; then
   # Git Bash and MSYS2 can receive a native Windows path from the runner.
   work_dir="$(cygpath -u "$work_dir")"
 fi
@@ -61,7 +61,7 @@ link_nsh_workspace() {
 }
 # Git Bash's ln -s may copy a directory instead of linking it. Let NSH own
 # the ignored .nsh directories on Windows without requiring Developer Mode.
-if [[ "$OSTYPE" != msys* ]]; then
+if ! command -v cygpath >/dev/null; then
   link_nsh_workspace .nsh "$work_dir/build/nsh"
   if [[ -d tests/fixtures ]]; then
     link_nsh_workspace tests/fixtures/.nsh "$work_dir/build/nsh-fixtures"

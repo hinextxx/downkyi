@@ -62,11 +62,11 @@ jobs:
           NSH_TARGET: ${{ matrix.target }}
           NSH_SHA256: ${{ matrix.sha256 }}
         run: |
-          echo "DOWNKYI_WORK_ROOT=$RUNNER_TEMP/downkyi" >> "$GITHUB_ENV"
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --no-self-update
           rustc -vV | grep -Fx "host: ${{ matrix.rust }}"
           grep -Fx "nsh-core = \"=$NSH_VERSION\"" Cargo.toml
           cd "$RUNNER_TEMP"
+          echo "DOWNKYI_WORK_ROOT=$PWD/downkyi" >> "$GITHUB_ENV"
           extension=tar.gz
           if [[ "$RUNNER_OS" == Windows ]]; then
             extension=zip
@@ -78,7 +78,7 @@ jobs:
             "https://github.com/longbridge/nsh/releases/download/v$NSH_VERSION/nsh-$NSH_TARGET.$extension" -o "nsh.$extension"
           if [[ "$RUNNER_OS" == Windows ]]; then
             echo "$NSH_SHA256  nsh.zip" | sha256sum -c -
-            unzip -q nsh.zip
+            python -m zipfile -e nsh.zip .
             echo "$(cygpath -w "$PWD/nsh/bin")" >> "$GITHUB_PATH"
           else
             echo "$NSH_SHA256  nsh.tar.gz" | shasum -a 256 -c -
