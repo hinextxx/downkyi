@@ -41,6 +41,8 @@ impl From<Selection> for model::ContentSelection {
 pub struct PageView {
     /// Stable page identity.
     pub id: String,
+    /// Stable across repeated requests for the same part.
+    pub cid: String,
     /// Page title.
     pub title: String,
     /// Page number.
@@ -52,6 +54,8 @@ pub struct PageView {
 #[non_exhaustive]
 #[derive(Default, JsObject)]
 pub struct ContentView {
+    /// The video is a branching offline story.
+    pub interactive: bool,
     /// Default page for an episode, part link or collection member.
     pub preferred_id: String,
     /// Content title.
@@ -201,29 +205,37 @@ async fn work<T: Send + 'static>(
         .map_err(|_| "后台任务意外结束".to_string())?
         .map_err(|e| e.to_string())
 }
-fn projection(s: downkyi_core::engine::Snapshot) -> SnapshotView {
+fn task_view(t: &model::Task) -> TaskView {
+    TaskView {
+        id: t.id.clone(),
+        title: t.plan.stem.clone(),
+        group: if t.plan.page.kind == "video" && !t.plan.page.aid.is_empty() {
+            format!("av{} {}", t.plan.page.aid, t.plan.page.bvid)
+        } else {
+            format!("{}:{}", t.plan.page.kind, t.plan.page.content_name())
+        },
+        group_title: t.plan.page.content_name().to_string(),
+        phase: t.phase.as_str().into(),
+        status: t.status.clone(),
+        error: t.error.clone(),
+        received: t.received as f64,
+        total: t.total as f64,
+        quality: t.plan.quality,
+        output_dir: if t.plan.page.kind == "interactive" {
+            t.plan
+                .output_dir
+                .join(&t.plan.stem)
+                .to_string_lossy()
+                .into_owned()
+        } else {
+            t.plan.output_dir.to_string_lossy().into_owned()
+        },
+    }
+}
+
+fn projection(s: downkyi_core::engine::Snapshot<TaskView>) -> SnapshotView {
     SnapshotView {
-        tasks: s
-            .tasks
-            .into_iter()
-            .map(|t| TaskView {
-                id: t.id,
-                title: t.plan.stem,
-                group: if t.plan.page.kind == "video" && !t.plan.page.aid.is_empty() {
-                    format!("av{} {}", t.plan.page.aid, t.plan.page.bvid)
-                } else {
-                    format!("{}:{}", t.plan.page.kind, t.plan.page.content_name())
-                },
-                group_title: t.plan.page.content_name().to_string(),
-                phase: t.phase.as_str().into(),
-                status: t.status,
-                error: t.error,
-                received: t.received as f64,
-                total: t.total as f64,
-                quality: t.plan.quality,
-                output_dir: t.plan.output_dir.to_string_lossy().into_owned(),
-            })
-            .collect(),
+        tasks: s.tasks,
         settings: SettingsView {
             output_dir: s.settings.output_dir.to_string_lossy().into_owned(),
             max_downloads: s.settings.max_downloads as u32,
@@ -262,14 +274,14 @@ impl Backend {
                 .clone())
         })
         .await?;
-        work(async move { Ok(engine.snapshot().await) })
+        work(async move { Ok(engine.project(task_view).await) })
             .await
             .map(projection)
     }
     /// Reads a current display projection without modifying task state.
     pub async fn snapshot(this: Instance<Self>) -> Result<SnapshotView, String> {
         let engine = handle(&this)?;
-        work(async move { Ok(engine.snapshot().await) })
+        work(async move { Ok(engine.project(task_view).await) })
             .await
             .map(projection)
     }
@@ -277,6 +289,10 @@ impl Backend {
     pub async fn resolve(this: Instance<Self>, input: String) -> Result<ContentView, String> {
         let engine = handle(&this)?;
         let content = work(async move { engine.resolve(&input).await }).await?;
+        let interactive = content
+            .pages
+            .first()
+            .is_some_and(|p| p.kind == "interactive");
         let mut preferred_id = String::new();
         let pages = this.with_mut(|backend| {
             backend.resolution += 1;
@@ -290,6 +306,7 @@ impl Backend {
                     }
                     let view = PageView {
                         id: id.clone(),
+                        cid: page.cid.clone(),
                         title: page.title.clone(),
                         index: page.index,
                         duration: page.duration as f64,
@@ -300,6 +317,7 @@ impl Backend {
                 .collect()
         });
         Ok(ContentView {
+            interactive,
             preferred_id,
             title: content.title,
             cover: content.cover,
@@ -501,7 +519,7 @@ impl Desktop {
     }
     /// Shows a native output-directory picker, or null when canceled.
     pub async fn choose_directory() -> Result<Option<String>, String> {
-        let picked = pick_paths(nsh_core::file_dialog::OpenDialog::folders()).await?;
-        Ok(picked.and_then(|p| p.first().map(|p| p.to_string_lossy().into_owned())))
+        let picked = file_dialog().open_folder().await?;
+        Ok(picked.map(|p| p.to_string_lossy().into_owned()))
     }
 }

@@ -15,6 +15,12 @@ type Availability = { cache: Map<string, PreparedView>; inflight: Set<string>; f
 const noMedia: PreparedView = { qualities: [], audioAvailable: false, transport: "none" };
 const errorText = (cause: unknown) => String(cause).replace(/^Error: /, "");
 
+// Restored video is opt-in. Never move an SDR preference to HDR / Dolby Vision.
+function fallback(options: PreparedView["qualities"], requested: number) {
+  return options.find((q) => requested === 100 ? q.id === 100
+    : q.id !== 100 && (!requested || requested > 122 || (q.id !== 125 && q.id !== 126)));
+}
+
 /** Keep one draft outside the routed screen when it should survive navigation. */
 export function createDownloadDraft() {
   return {
@@ -36,7 +42,7 @@ function dispatch(draft: DownloadDraft, api: DownloadApi, items: Pending[], useB
     const added = new Set<string>(), failed: string[] = [];
     for (const item of items) {
       try {
-        const best = useBest ? (await api.prepare(item.id, item.request)).qualities[0] : null;
+        const best = useBest ? fallback((await api.prepare(item.id, item.request)).qualities, item.quality) : null;
         if (useBest && !best) throw new Error("没有可下载视频");
         await api.enqueue(item.id, item.request, best?.id ?? item.quality, best?.codec ?? item.codec);
         added.add(item.id);
@@ -98,18 +104,19 @@ export function NewDownloadForm(props: { api: DownloadApi; draft?: DownloadDraft
   const selectedRows = () => draft.rows().filter((row) => draft.selected().has(row.id));
   const pending = () => hasMedia() ? selectedRows().filter((row) => row.ready === false && !row.error).length : 0;
   const unavailable = () => hasMedia() && selectedRows().some((row) => !!row.error);
-  const downloadDisabled = () => draft.stage() !== "idle" || !draft.selected().size || !hasOutput() || pending() > 0 || unavailable();
+  const downloadDisabled = () => draft.stage() !== "idle" || !draft.selected().size || !hasOutput() || pending() > 0 || unavailable() || (draft.video() && selectedRows().some((row) => !row.quality));
 
   function updateRows() {
     const session = draft.session;
     if (!session) return;
     draft.rows.update((rows) => rows.map((row) => {
       const prepared = session.cache.get(row.id) ?? noMedia;
-      const chosen = prepared.qualities.find((q) => q.id === row.quality && q.codec === row.codec) ?? prepared.qualities[0];
+      const chosen = prepared.qualities.find((q) => q.id === row.quality && q.codec === row.codec) ?? fallback(prepared.qualities, row.quality);
       const ready = !hasMedia() || session.cache.has(row.id);
       const error = !hasMedia() ? "" : session.failures.get(row.id)
         ?? (ready && draft.video() && !prepared.qualities.length ? "没有可下载视频" : ready && draft.audio() && !prepared.audioAvailable ? "没有可下载音频" : "");
-      const quality = chosen?.id ?? row.quality, codec = chosen?.codec ?? row.codec;
+      const quality = chosen?.id ?? (ready && draft.video() ? 0 : row.quality);
+      const codec = chosen?.codec ?? (quality ? row.codec : 0);
       return row.prepared === prepared && row.ready === ready && row.error === error && row.quality === quality && row.codec === codec
         ? row : { ...row, prepared, ready, error, quality, codec };
     }));
@@ -146,14 +153,29 @@ export function NewDownloadForm(props: { api: DownloadApi; draft?: DownloadDraft
     const input = draft.address().trim();
     if (!input) { draft.failure.set("请输入内容链接或 BV / av 号"); return; }
     const token = ++draft.generation;
-    draft.stage.set("resolving"); draft.session = null; draft.content.set(null); draft.rows.set([]); draft.selected.set(new Set()); clearFeedback();
+    draft.stage.set("resolving"); clearFeedback();
     try {
       const content = await props.api.resolve(input);
       if (token !== draft.generation) return;
       if (!content.pages.length) throw new Error("没有可下载分集");
+      // Rust issues fresh handles on every resolve. Match the old choices by CID.
+      const old = draft.content();
+      const byId = new Map(draft.rows().map((row) => [row.id, row]));
+      const previous = new Map(old?.pages.map((page) => [page.cid, byId.get(page.id)]));
+      const refreshing = content.pages.some((page) => previous.has(page.cid));
+      const checked = draft.selected();
+      const selected = content.pages.filter((page) => refreshing
+        ? checked.has(previous.get(page.cid)?.id ?? "")
+        : !content.preferredId || page.id === content.preferredId);
       draft.session = { cache: new Map(), inflight: new Set(), failures: new Map() };
-      draft.content.set(content); draft.selected.set(new Set(content.preferredId ? [content.preferredId] : content.pages.map((page) => page.id)));
-      draft.rows.set(content.pages.map((page) => ({ id: page.id, title: `${page.index}. ${page.title}`, prepared: noMedia, quality: 0, codec: 0, ready: false, error: "" })));
+      if (content.interactive) draft.video.set(true);
+      draft.content.set(content);
+      draft.selected.set(new Set(selected.map((page) => page.id)));
+      draft.rows.set(content.pages.map((page) => {
+        const row = previous.get(page.cid);
+        return { id: page.id, title: page.index + ". " + page.title, prepared: noMedia,
+          quality: row?.quality ?? 0, codec: row?.codec ?? 0, ready: false, error: "" };
+      }));
       updateRows(); draft.stage.set("idle"); pump();
     } catch (cause) { if (token === draft.generation) draft.failure.set(errorText(cause)); }
     finally { if (token === draft.generation && draft.stage() === "resolving") draft.stage.set("idle"); }
@@ -202,8 +224,9 @@ export function NewDownloadForm(props: { api: DownloadApi; draft?: DownloadDraft
     <If when={draft.notice()}><Text class="text-muted-foreground text-sm">{draft.notice()}</Text></If>
     <If when={draft.content()}>{(content) => <>
       <Text class="text-foreground font-semibold">{content().title}</Text>
+      <If when={content().interactive}><Text class="text-muted-foreground text-sm">互动视频会下载所有剧情分支，完成后打开文件夹中的 index.html 播放。</Text></If>
       <View class="flex-row gap-4 flex-wrap">
-        <Check label="视频" checked={draft.video()} disabled={draft.stage() !== "idle"} onChange={(value) => output("video", value)} />
+        <Check label="视频" checked={draft.video()} disabled={content().interactive || draft.stage() !== "idle"} onChange={(value) => output("video", value)} />
         <Check label="音频" checked={draft.audio()} disabled={draft.stage() !== "idle"} onChange={(value) => output("audio", value)} />
         <Check label="封面" checked={draft.cover()} disabled={draft.stage() !== "idle"} onChange={(value) => output("cover", value)} />
         <Check label="弹幕 XML / ASS" checked={draft.danmaku()} disabled={draft.stage() !== "idle"} onChange={(value) => output("danmaku", value)} />

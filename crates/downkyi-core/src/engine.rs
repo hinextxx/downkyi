@@ -1,7 +1,8 @@
 use crate::{
     Error, Result,
+    artifacts::{self, output},
     bilibili::{Bilibili, Session, Stream},
-    media,
+    interactive, media,
     model::*,
     storage::Store,
     transfer,
@@ -29,8 +30,8 @@ pub struct PreparedPage {
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Snapshot {
-    pub tasks: Vec<Task>,
+pub struct Snapshot<T = Task> {
+    pub tasks: Vec<T>,
     pub settings: Settings,
     pub session: Session,
 }
@@ -54,6 +55,14 @@ impl TaskAction {
 pub struct BatchResult {
     pub changed: u32,
     pub errors: Vec<String>,
+}
+
+#[derive(Default)]
+struct Outputs {
+    files: Vec<Publication>,
+    absent: Vec<&'static str>,
+    subtitle: Option<String>,
+    comments: Vec<serde_json::Value>,
 }
 
 pub struct Engine {
@@ -103,10 +112,7 @@ impl Engine {
             }
             if task.phase == Phase::Completed && !task.publications.is_empty() {
                 let dir = staging(&task);
-                if task
-                    .publications
-                    .iter()
-                    .all(|p| p.staged.parent() == Some(dir.as_path()))
+                if task.publications.iter().all(|p| p.staged.starts_with(&dir))
                     && fs::try_exists(&dir).await.unwrap_or(false)
                 {
                     let _ = fs::remove_dir_all(&dir).await;
@@ -152,15 +158,20 @@ impl Engine {
         Ok(engine)
     }
     pub async fn snapshot(&self) -> Snapshot {
-        let mut tasks = self
-            .tasks
-            .read()
-            .await
-            .values()
-            .filter(|t| t.phase != Phase::Deleted)
-            .cloned()
-            .collect::<Vec<_>>();
-        tasks.sort_by_key(|t| std::cmp::Reverse(t.created_at));
+        self.project(Task::clone).await
+    }
+
+    /// Polling a list should not copy playlists, staging paths and file manifests.
+    pub async fn project<T>(&self, project: impl Fn(&Task) -> T) -> Snapshot<T> {
+        let tasks = {
+            let store = self.tasks.read().await;
+            let mut rows: Vec<_> = store
+                .values()
+                .filter(|t| t.phase != Phase::Deleted)
+                .collect();
+            rows.sort_by_key(|t| std::cmp::Reverse(t.created_at));
+            rows.into_iter().map(project).collect()
+        };
         Snapshot {
             tasks,
             settings: self.settings.read().await.clone(),
@@ -210,7 +221,7 @@ impl Engine {
                 transport: "none".into(),
             });
         }
-        let playback = tokio::select! {_=self.shutdown.cancelled()=>return Err(Error::Cancelled),result=self.bilibili.playback(&page,127)=>result?};
+        let playback = tokio::select! {_=self.shutdown.cancelled()=>return Err(Error::Cancelled),result=self.bilibili.discover(&page)=>result?};
         Ok(PreparedPage {
             page,
             qualities: playback.qualities,
@@ -233,7 +244,10 @@ impl Engine {
         let _operation = self.operation().await?;
         selection.validate()?;
         let settings = self.settings.read().await.clone();
-        let directory = if settings.group_by_title {
+        if page.kind == "interactive" && !selection.video {
+            return Err(Error::Invalid("互动视频需要勾选视频".into()));
+        }
+        let directory = if settings.group_by_title && page.kind != "interactive" {
             settings.output_dir.join(safe_filename(page.content_name()))
         } else {
             settings.output_dir.clone()
@@ -245,7 +259,7 @@ impl Engine {
         let mut audio_codec = String::new();
         let mut durl_sizes = Vec::new();
         if selection.has_media() {
-            let playback = tokio::select! {_=self.shutdown.cancelled()=>return Err(Error::Cancelled),result=self.bilibili.playback(&page,quality)=>result?};
+            let playback = tokio::select! {_=self.shutdown.cancelled()=>return Err(Error::Cancelled),result=self.bilibili.selected(&page,quality,selection.audio.then_some(0))=>result?};
             transport = if playback.video.is_empty() && playback.audio.is_empty() {
                 "durl"
             } else {
@@ -259,8 +273,7 @@ impl Engine {
                     .any(|q| q.id == quality && q.codec == codec)
             {
                 let best = playback
-                    .qualities
-                    .first()
+                    .fallback(quality)
                     .ok_or_else(|| Error::Invalid("没有可下载的视频轨道".into()))?;
                 quality = best.id;
                 codec = best.codec;
@@ -345,7 +358,12 @@ impl Engine {
                 && engine
                     .change(&id, |t| {
                         t.transition(Phase::Downloading)?;
-                        t.status = "正在准备资源".into();
+                        t.status = if t.received > 0 || !t.publications.is_empty() {
+                            "正在核对续传进度"
+                        } else {
+                            "正在准备资源"
+                        }
+                        .into();
                         Ok(())
                     })
                     .await
@@ -358,6 +376,11 @@ impl Engine {
                             Ok(()) => {
                                 if matches!(t.phase, Phase::Downloading | Phase::Pausing) {
                                     t.transition(Phase::Completed)?;
+                                    t.published =
+                                        t.publications.iter().map(|p| p.target.clone()).collect();
+                                    if t.total > 0 {
+                                        t.received = t.total;
+                                    }
                                     if !t.status.starts_with("已输出") {
                                         t.status = "下载完成".into();
                                     }
@@ -402,23 +425,24 @@ impl Engine {
     pub async fn pause(&self, id: &str) -> Result<()> {
         let _operation = self.operation().await?;
         let _command = self.commands.lock().await;
-        let task = self
-            .change(id, |t| {
-                t.transition(if t.phase == Phase::Queued {
-                    Phase::Paused
-                } else {
-                    Phase::Pausing
-                })?;
-                t.status = if t.phase == Phase::Paused {
-                    "已暂停"
-                } else {
-                    "正在暂停"
+        let token = self.controls.lock().await.get(id).cloned();
+        self.change(id, |t| {
+            if t.phase == Phase::Queued {
+                t.transition(Phase::Paused)?;
+                t.status = "已暂停".into();
+            } else {
+                t.transition(Phase::Pausing)?;
+                t.status = "正在暂停".into();
+                // The worker can checkpoint while Turso persists Pausing.
+                // Its final transition is serialized by the same writer lock.
+                if let Some(cancel) = &token {
+                    cancel.cancel();
                 }
-                .into();
-                Ok(())
-            })
-            .await?;
-        if let Some(cancel) = self.controls.lock().await.get(&task.id) {
+            }
+            Ok(())
+        })
+        .await?;
+        if let Some(cancel) = token {
             cancel.cancel();
         }
         Ok(())
@@ -439,34 +463,16 @@ impl Engine {
             _=self.shutdown.cancelled()=>return Err(Error::Cancelled),
             result=tokio::time::timeout(Duration::from_secs(5),wait)=>result.map_err(|_|Error::Conflict("任务仍在停止，请稍后重试".into()))?,
         }
-        let task = self
-            .tasks
-            .read()
-            .await
-            .get(id)
-            .cloned()
-            .ok_or_else(|| Error::Invalid("任务不存在".into()))?;
-        if task.phase == Phase::Failed
-            && task.publications.is_empty()
-            && task.plan.selection.has_media()
-        {
-            let dir = staging(&task);
-            if fs::try_exists(&dir).await? {
-                for name in ["video.bin", "audio.bin"] {
-                    transfer::reset(&dir.join(name)).await?;
-                }
-                for index in 0..task.plan.durl_sizes.len() {
-                    transfer::reset(&dir.join(format!("segment-{index}.bin"))).await?;
-                }
-            }
-        }
+        // Keep valid parts and finished tracks. Only a rejected checkpoint
+        // is reset by download_stream, independently of other resources.
         self.change(id, |t| {
-            if t.phase == Phase::Failed && t.publications.is_empty() {
-                t.received = 0;
-                t.total = 0;
-            }
             t.transition(Phase::Queued)?;
-            t.status = "等待下载".into();
+            t.status = if t.received > 0 {
+                "等待续传"
+            } else {
+                "等待下载"
+            }
+            .into();
             Ok(())
         })
         .await?;
@@ -529,7 +535,9 @@ impl Engine {
         if task.phase != Phase::Completed {
             for publication in &task.publications {
                 if fs::try_exists(&publication.target).await? {
-                    if !owned_link(&publication.staged, &publication.target).await? {
+                    if !owned_link(&publication.staged, &publication.target).await?
+                        || !artifacts::valid(&publication.staged).await?
+                    {
                         return Err(Error::Conflict(
                             "输出文件已被替换，已停止删除以保留文件".into(),
                         ));
@@ -667,194 +675,361 @@ impl Engine {
             .get(id)
             .cloned()
             .ok_or_else(|| Error::Invalid("任务不存在".into()))?;
-        if !task.publications.is_empty() {
-            return self.publish(id, &task.publications, cancel).await;
-        }
         let dir = staging(&task);
-        fs::create_dir_all(&dir).await?;
+        artifacts::directory(dir.parent().unwrap()).await?;
+        artifacts::directory(&dir).await?;
         let plan = &task.plan;
-        let mut outputs = Vec::new();
-        let mut absent = Vec::new();
+        let story = plan.page.kind == "interactive";
+        if story {
+            let root = plan.output_dir.join(&plan.stem);
+            artifacts::directory(&root).await?;
+            artifacts::directory(&root.join("videos")).await?;
+        }
+        // A complete intent can be delivered offline, even after a crash
+        // between creating the first link and committing the final task state.
+        if !task.publications.is_empty() {
+            let mut ready = true;
+            for file in &task.publications {
+                if cancel.is_cancelled() {
+                    return Err(Error::Cancelled);
+                }
+                if !file.staged.starts_with(&dir) || !file.target.starts_with(&plan.output_dir) {
+                    return Err(Error::Conflict("任务文件不在保存目录内".into()));
+                }
+                if !artifacts::valid(&file.staged).await? {
+                    if fs::try_exists(&file.target).await? {
+                        return Err(Error::Conflict("已发布文件被修改，已停止覆盖".into()));
+                    }
+                    ready = false;
+                }
+            }
+            if ready {
+                return self.publish(&task.publications, cancel).await;
+            }
+        }
+        let outputs = if story {
+            self.story(id, plan, &dir, cancel).await?
+        } else {
+            self.stage_page(id, plan, &dir, false, cancel).await?
+        };
+        if outputs.files.is_empty() {
+            return Err(Error::Invalid("所选内容没有可输出资源".into()));
+        }
+        let mut targets = std::collections::HashSet::new();
+        for file in &outputs.files {
+            if !targets.insert(file.target.to_string_lossy().to_lowercase()) {
+                return Err(Error::Conflict("下载内容包含同名文件".into()));
+            }
+        }
+        // Commit all destinations before exposing any output. The index of a
+        // branching video is deliberately the last link.
+        let committed = self
+            .change(id, |t| {
+                t.publications = outputs.files;
+                t.status = if outputs.absent.is_empty() {
+                    "正在发布文件".into()
+                } else {
+                    format!("已输出可用内容；无{}", outputs.absent.join("、"))
+                };
+                Ok(())
+            })
+            .await?;
+        self.publish(&committed.publications, cancel).await
+    }
+
+    // Transient stages, like byte counters, do not require database commits.
+    async fn stage(&self, id: &str, label: &str) {
+        if let Some(t) = self.tasks.write().await.get_mut(id)
+            && t.phase == Phase::Downloading
+        {
+            t.status = label.into();
+        }
+    }
+
+    async fn stage_page(
+        self: &Arc<Self>,
+        id: &str,
+        plan: &DownloadPlan,
+        dir: &Path,
+        story: bool,
+        cancel: &CancellationToken,
+    ) -> Result<Outputs> {
+        let mut out = Outputs::default();
         let mut cover = None;
         if plan.selection.cover {
             if plan.page.cover.is_empty() {
-                absent.push("封面");
+                out.absent.push("封面");
             } else {
-                let url = crate::bilibili::secure_resource_url(&plan.page.cover)?;
-                let client = transfer::client()?;
-                let fetch = || async {
-                    let response = transfer::get(&client, &url, None, "").await?;
-                    crate::bilibili::bounded_bytes(response, 20 * 1024 * 1024).await
+                let path = dir.join("cover.jpg");
+                if !artifacts::valid(&path).await? {
+                    self.stage(id, "正在下载封面").await;
+                    let url = crate::bilibili::secure_resource_url(&plan.page.cover)?;
+                    let client = transfer::client()?;
+                    let fetch = || async {
+                        let response = transfer::get(&client, &url, None, "").await?;
+                        crate::bilibili::bounded_bytes(response, 20 * 1024 * 1024).await
+                    };
+                    let bytes = tokio::select! {
+                        _=cancel.cancelled()=>return Err(Error::Cancelled),
+                        result=async {match fetch().await {Err(Error::Network(_))=>fetch().await,other=>other}}=>result?
+                    };
+                    let output = media::jpeg(&bytes, dir, cancel).await?;
+
+                    artifacts::verify(&output).await?;
+                }
+                let target = if story {
+                    plan.output_dir.parent().unwrap().join("cover.jpg")
+                } else {
+                    plan.output_dir.join(format!("{}.jpg", plan.stem))
                 };
-                let bytes = tokio::select! {
-                    _=cancel.cancelled()=>return Err(Error::Cancelled),
-                    result=async {match fetch().await {Err(Error::Network(_))=>fetch().await,other=>other}}=>result?
-                };
-                let output = media::jpeg(&bytes, &dir, cancel).await?;
-                outputs.push((
-                    output.clone(),
-                    plan.output_dir.join(format!("{}.jpg", plan.stem)),
-                ));
+                out.files.push(output(path.clone(), target));
                 if plan.embed_cover {
-                    cover = Some(output);
+                    cover = Some(path)
                 }
             }
         }
         if plan.selection.has_media() {
-            let video = dir.join("video.bin");
-            let audio = dir.join("audio.bin");
-            let mut segments = Vec::new();
-            if plan.transport == "durl" {
-                if plan.durl_sizes.is_empty() {
-                    return Err(Error::Conflict(
-                        "此旧任务缺少分段契约，请重新创建任务".into(),
-                    ));
-                }
-                let mut pending = Vec::new();
-                for index in 0..plan.durl_sizes.len() {
-                    let target = dir.join(format!("segment-{index}.bin"));
-                    if !transfer::complete(&target).await? {
-                        pending.push(index);
-                    }
-                    segments.push(target);
-                }
-                if !pending.is_empty() {
-                    let playback = tokio::select! {_=cancel.cancelled()=>return Err(Error::Cancelled),p=self.bilibili.playback(&plan.page,plan.quality)=>p?};
-                    validate_durl(plan, &playback)?;
-                    for index in pending {
-                        self.download_stream(
-                            id,
-                            &playback.durl[index],
-                            &segments[index],
-                            &format!("{}:durl:{index}:{}", plan.page.cid, plan.quality),
-                            cancel,
-                        )
-                        .await?;
-                    }
-                }
-            } else {
-                let video_done = !plan.selection.video || transfer::complete(&video).await?;
-                let audio_done = !plan.selection.audio || transfer::complete(&audio).await?;
-                if !video_done || !audio_done {
-                    let playback = tokio::select! {_=cancel.cancelled()=>return Err(Error::Cancelled),p=self.bilibili.playback(&plan.page,plan.quality)=>p?};
-                    if !video_done {
-                        let stream = playback
-                            .video
-                            .iter()
-                            .find(|s| s.id == plan.quality && s.codec == plan.codec)
-                            .ok_or_else(|| {
-                                Error::Conflict("已确认的视频画质或编码不可用".into())
-                            })?;
-                        self.download_stream(
-                            id,
-                            stream,
-                            &video,
-                            &format!("{}:video:{}:{}", plan.page.cid, plan.quality, plan.codec),
-                            cancel,
-                        )
-                        .await?;
-                    }
-                    if !audio_done {
-                        let stream = playback
-                            .audio
-                            .iter()
-                            .find(|s| s.id == plan.audio_quality)
-                            .ok_or_else(|| Error::Conflict("已确认的音频资源不可用".into()))?;
-                        self.download_stream(
-                            id,
-                            stream,
-                            &audio,
-                            &format!("{}:audio:{}", plan.page.cid, plan.audio_quality),
-                            cancel,
-                        )
-                        .await?;
-                    }
-                }
-            }
-            if cancel.is_cancelled() {
-                return Err(Error::Cancelled);
-            }
-            self.change(id, |t| {
-                t.status = "正在合并并校验媒体".into();
-                Ok(())
-            })
-            .await?;
             let output = dir.join(format!("media.{}", plan.media_extension()));
-            media::mux(
-                plan.selection.video.then_some(video.as_path()),
-                plan.selection.audio.then_some(audio.as_path()),
-                &segments,
-                cover.as_deref(),
-                &output,
-                &plan.selection,
-                cancel,
-            )
-            .await?;
-            outputs.push((output, plan.media_path()));
+            if !artifacts::valid(&output).await? {
+                let video = dir.join("video.bin");
+                let audio = dir.join("audio.bin");
+                let mut segments = Vec::new();
+                if plan.transport == "durl" {
+                    if plan.durl_sizes.is_empty() {
+                        return Err(Error::Conflict(
+                            "此旧任务缺少分段契约，请重新创建任务".into(),
+                        ));
+                    }
+                    let mut pending = Vec::new();
+                    for index in 0..plan.durl_sizes.len() {
+                        let target = dir.join(format!("segment-{index}.bin"));
+                        if !transfer::complete(&target).await? {
+                            pending.push(index);
+                        }
+                        segments.push(target);
+                    }
+                    if !pending.is_empty() {
+                        let playback = tokio::select! {_=cancel.cancelled()=>return Err(Error::Cancelled),p=self.bilibili.playback(&plan.page,plan.quality)=>p?};
+                        validate_durl(plan, &playback)?;
+                        for index in pending {
+                            self.download_stream(
+                                id,
+                                &playback.durl[index],
+                                &segments[index],
+                                &format!("{}:durl:{index}:{}", plan.page.cid, plan.quality),
+                                cancel,
+                            )
+                            .await?;
+                        }
+                    }
+                } else {
+                    let video_done = !plan.selection.video || transfer::complete(&video).await?;
+                    let audio_done = !plan.selection.audio || transfer::complete(&audio).await?;
+                    if !video_done || !audio_done {
+                        let playback = tokio::select! {_=cancel.cancelled()=>return Err(Error::Cancelled),p=self.bilibili.selected(&plan.page,plan.quality,(!audio_done).then_some(plan.audio_quality))=>p?};
+                        if !video_done {
+                            let stream = playback
+                                .video
+                                .iter()
+                                .find(|s| s.id == plan.quality && s.codec == plan.codec)
+                                .ok_or_else(|| {
+                                    Error::Conflict("已确认的视频画质或编码不可用".into())
+                                })?;
+                            self.download_stream(
+                                id,
+                                stream,
+                                &video,
+                                &format!("{}:video:{}:{}", plan.page.cid, plan.quality, plan.codec),
+                                cancel,
+                            )
+                            .await?;
+                        }
+                        if !audio_done {
+                            let stream = playback
+                                .audio
+                                .iter()
+                                .find(|s| {
+                                    s.id == plan.audio_quality && s.audio_codec == plan.audio_codec
+                                })
+                                .ok_or_else(|| Error::Conflict("已确认的音频资源不可用".into()))?;
+                            self.download_stream(
+                                id,
+                                stream,
+                                &audio,
+                                &format!("{}:audio:{}", plan.page.cid, plan.audio_quality),
+                                cancel,
+                            )
+                            .await?;
+                        }
+                    }
+                }
+                if cancel.is_cancelled() {
+                    return Err(Error::Cancelled);
+                }
+                self.stage(id, "正在合并并校验媒体").await;
+                media::mux(
+                    plan.selection.video.then_some(video.as_path()),
+                    plan.selection.audio.then_some(audio.as_path()),
+                    &segments,
+                    cover.as_deref(),
+                    &output,
+                    &plan.selection,
+                    cancel,
+                )
+                .await?;
+                artifacts::verify(&output).await?;
+            }
+            out.files.push(artifacts::output(output, plan.media_path()));
         }
         if plan.selection.subtitle {
+            self.stage(id, "正在处理字幕").await;
             let subtitles = tokio::select! {_=cancel.cancelled()=>return Err(Error::Cancelled),result=self.bilibili.subtitles(&plan.page)=>result?};
-            if subtitles.is_empty() {
-                absent.push("字幕");
-            }
+            let mut names = std::collections::HashSet::new();
             for subtitle in subtitles {
-                let data = tokio::select! {_=cancel.cancelled()=>return Err(Error::Cancelled),result=self.bilibili.public_json(&subtitle.url)=>result?};
-                let text = media::srt(&data)?;
-                if text.is_empty() {
-                    continue;
+                let lang = safe_filename(&subtitle.language);
+                let lang = &lang[..lang.floor_char_boundary(48)];
+                let mut name = format!("{}.{lang}.srt", plan.stem);
+                let mut i = 1;
+                while !names.insert(name.to_lowercase()) {
+                    i += 1;
+                    name = format!("{}.{lang}.{i}.srt", plan.stem);
                 }
-                let name = format!("{}.{}.srt", plan.stem, safe_filename(&subtitle.language));
-                let output = dir.join(&name);
-                fs::write(&output, text).await?;
-                outputs.push((output, plan.output_dir.join(name)));
+                let path = dir.join(&name);
+                if !artifacts::valid(&path).await? {
+                    let data = tokio::select! {_=cancel.cancelled()=>return Err(Error::Cancelled),result=self.bilibili.public_json(&subtitle.url)=>result?};
+                    let text = media::srt(&data)?;
+                    if text.is_empty() {
+                        continue;
+                    }
+                    artifacts::write(&path, text).await?;
+                }
+                if story && out.subtitle.is_none() {
+                    out.subtitle = Some(fs::read_to_string(&path).await?)
+                }
+                out.files.push(output(path, plan.output_dir.join(name)));
+            }
+            if !out
+                .files
+                .iter()
+                .any(|f| f.target.extension().is_some_and(|x| x == "srt"))
+            {
+                out.absent.push("字幕")
             }
         }
         if plan.selection.danmaku {
-            let comments = tokio::select! {_=cancel.cancelled()=>return Err(Error::Cancelled),result=crate::danmaku::fetch(&self.bilibili,&plan.page.cid)=>result?};
-            if comments.is_empty() {
-                absent.push("弹幕");
-            } else {
-                for extension in ["xml", "ass"] {
-                    let text = if extension == "xml" {
-                        crate::danmaku::xml(&comments, cancel)?
-                    } else {
-                        crate::danmaku::ass(&comments, cancel)?
-                    };
-                    let name = format!("{}.{extension}", plan.stem);
-                    let output = dir.join(&name);
-                    fs::write(&output, text).await?;
-                    outputs.push((output, plan.output_dir.join(name)));
+            self.stage(id, "正在处理弹幕").await;
+            let player_comments = dir.join("comments.json");
+            let load_comments = story && !artifacts::valid(&player_comments).await?;
+            if story && !load_comments {
+                out.comments = serde_json::from_slice(&fs::read(&player_comments).await?)?;
+            }
+            let mut comments = None;
+            for ext in ["xml", "ass"] {
+                let name = format!("{}.{ext}", plan.stem);
+                let path = dir.join(&name);
+                let ready = artifacts::valid(&path).await?;
+                if (!ready || load_comments) && comments.is_none() {
+                    let list = tokio::select! {_=cancel.cancelled()=>return Err(Error::Cancelled),result=crate::danmaku::fetch(&self.bilibili,&plan.page.cid)=>result?};
+                    if story {
+                        out.comments=list.iter()
+                            .filter(|c|c.progress>=0 && (1..=6).contains(&c.mode) && c.color<=0xffffff)
+                            .map(|c|serde_json::json!({
+                                "time":c.progress as f64/1000.0,"text":c.text,"mode":c.mode,"color":c.color
+                            })).collect();
+                        artifacts::write(&player_comments, serde_json::to_vec(&out.comments)?)
+                            .await?;
+                    }
+                    comments = Some(list);
                 }
+                if !ready {
+                    let list = comments.as_deref().unwrap_or_default();
+                    if list.is_empty() {
+                        out.absent.push("弹幕");
+                        continue;
+                    }
+                    let text = if ext == "xml" {
+                        crate::danmaku::xml(list, cancel)?
+                    } else {
+                        crate::danmaku::ass(list, cancel)?
+                    };
+                    artifacts::write(&path, text).await?;
+                }
+                out.files.push(output(path, plan.output_dir.join(name)));
             }
         }
-        if outputs.is_empty() {
-            return Err(Error::Invalid("所选内容没有可输出资源".into()));
-        }
-        let publications: Vec<_> = outputs
-            .into_iter()
-            .map(|(staged, target)| Publication { staged, target })
-            .collect();
-        // Commit the entire publication intent before the first hard link. A retry
-        // must never write into a staging inode that already has a visible link.
-        self.change(id, |t| {
-            t.publications = publications.clone();
-            t.status = "正在发布文件".into();
-            Ok(())
-        })
-        .await?;
-        self.publish(id, &publications, cancel).await?;
-        if !absent.is_empty() {
-            self.change(id, |t| {
-                t.status = format!("已输出可用内容；无{}", absent.join("、"));
-                Ok(())
-            })
-            .await?;
-        }
-        Ok(())
+        Ok(out)
     }
+
+    async fn story(
+        self: &Arc<Self>,
+        id: &str,
+        plan: &DownloadPlan,
+        dir: &Path,
+        cancel: &CancellationToken,
+    ) -> Result<Outputs> {
+        self.stage(id, "正在解析互动剧情").await;
+        let graph = dir.join("story.json");
+        let mut story = if artifacts::valid(&graph).await? {
+            serde_json::from_slice(&fs::read(&graph).await?)?
+        } else {
+            let data = tokio::select! {_=cancel.cancelled()=>return Err(Error::Cancelled),r=interactive::fetch(&self.bilibili,&plan.page)=>r?};
+            artifacts::write(&graph, serde_json::to_vec(&data)?).await?;
+            data
+        };
+        let segments = interactive::segments(&story, &plan.page.cid)?;
+        let root = plan.output_dir.join(&plan.stem);
+        let mut out = Outputs::default();
+        for (i, cid) in segments.iter().enumerate() {
+            if cancel.is_cancelled() {
+                return Err(Error::Cancelled);
+            }
+            self.stage(
+                id,
+                &format!("正在准备剧情片段 {} / {}", i + 1, segments.len()),
+            )
+            .await;
+            let mut part = plan.clone();
+            let key = cid.to_string();
+            part.page.cid = key.clone();
+            part.stem = key.clone();
+            part.output_dir = root.join("videos");
+            part.selection.cover = plan.selection.cover && key == plan.page.cid;
+            part.embed_cover = false;
+            let folder = dir.join(&key);
+            artifacts::directory(&folder).await?;
+            if part.transport == "durl"
+                && key != plan.page.cid
+                && !artifacts::valid(&folder.join("media.mp4")).await?
+            {
+                let playback = tokio::select! {_=cancel.cancelled()=>return Err(Error::Cancelled),p=self.bilibili.playback(&part.page,part.quality)=>p?};
+                if playback.quality != part.quality || playback.durl.is_empty() {
+                    return Err(Error::Conflict("此剧情片段没有所选画质".into()));
+                }
+                part.durl_sizes = playback.durl.iter().map(|s| s.size).collect();
+            }
+            let piece = self.stage_page(id, &part, &folder, true, cancel).await?;
+            if piece
+                .files
+                .iter()
+                .any(|p| p.target == root.join("cover.jpg"))
+            {
+                story["cover"] = serde_json::json!("cover.jpg")
+            }
+            story["sidecars"][&key] =
+                serde_json::json!({"subtitle":piece.subtitle,"danmaku":piece.comments});
+            out.files.extend(piece.files);
+        }
+        let index = dir.join("index.html");
+        let html = interactive::html(&story)?;
+        if !artifacts::valid(&index).await? || fs::read(&index).await? != html.as_bytes() {
+            artifacts::write(&index, html).await?;
+        }
+        out.files.push(output(index, root.join("index.html")));
+        Ok(out)
+    }
+
     async fn publish(
         &self,
-        id: &str,
         publications: &[Publication],
         cancel: &CancellationToken,
     ) -> Result<()> {
@@ -867,21 +1042,12 @@ impl Engine {
                 return Err(Error::Cancelled);
             }
             if fs::try_exists(target).await? {
-                if !owned_link(source, target).await?
-                    || !transfer::identical(source, target).await?
-                {
+                if !owned_link(source, target).await? {
                     return Err(Error::Conflict("输出位置出现其他文件，已停止发布".into()));
                 }
             } else {
                 fs::hard_link(source, target).await?;
             }
-            self.change(id, |t| {
-                if !t.published.contains(target) {
-                    t.published.push(target.clone());
-                }
-                Ok(())
-            })
-            .await?;
         }
         Ok(())
     }
@@ -909,6 +1075,9 @@ impl Engine {
                 if let Ok(mut tasks) = tasks.try_write()
                     && let Some(t) = tasks.get_mut(&task_id)
                 {
+                    if t.phase != Phase::Downloading {
+                        return;
+                    }
                     t.received = received;
                     t.total = total;
                     t.status = "正在下载媒体".into();

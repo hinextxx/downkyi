@@ -4,7 +4,7 @@
 
 ## 从源码运行
 
-macOS 开发需要 Xcode Command Line Tools、支持 Rust 2024 edition 的稳定工具链和 [NSH 0.9.0](https://github.com/longbridge/nsh/releases/tag/v0.9.0)。请确保 `nsh` 在 `PATH` 中，版本与 [Cargo.toml](../Cargo.toml) 的 `nsh-core` 一致。
+macOS 开发需要 Xcode Command Line Tools、支持 Rust 2024 edition 的稳定工具链和 [NSH 0.11.0](https://github.com/longbridge/nsh/releases/tag/v0.11.0)。请确保 `nsh` 在 `PATH` 中，版本与 [Cargo.toml](../Cargo.toml) 的 `nsh-core` 一致。
 
 ```sh
 git clone https://github.com/hinextxx/downkyi.git

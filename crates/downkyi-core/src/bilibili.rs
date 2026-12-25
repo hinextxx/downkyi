@@ -51,6 +51,24 @@ fn share_link(input: &str) -> Result<Option<Url>> {
     Ok(Some(url))
 }
 
+fn shared_part(url: &Url) -> Result<Option<usize>> {
+    let mut parts = url
+        .query_pairs()
+        .filter(|(key, _)| key.eq_ignore_ascii_case("p"));
+    let Some((_, value)) = parts.next() else {
+        return Ok(None);
+    };
+    if parts.next().is_some() || !value.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(Error::Invalid("链接包含重复或无效的分 P 参数".into()));
+    }
+    let index = value
+        .parse::<i32>()
+        .ok()
+        .filter(|n| *n > 0)
+        .ok_or_else(|| Error::Invalid("分 P 参数必须是正整数".into()))?;
+    Ok(Some(index as usize - 1))
+}
+
 pub fn parse_ref(input: &str) -> Result<ContentRef> {
     let url = share_link(input)?;
     let (text, course) = if let Some(ref url) = url {
@@ -58,6 +76,14 @@ pub fn parse_ref(input: &str) -> Result<ContentRef> {
             return Err(Error::Invalid("请输入 Bilibili 内容链接".into()));
         }
         let path = url.path().trim_end_matches('/');
+        let path = path
+            .strip_prefix("/zh-Hans")
+            .or_else(|| path.strip_prefix("/zh-Hant"))
+            .or_else(|| path.starts_with("/s/video/").then(|| &path[2..]))
+            .unwrap_or(path);
+        if path.starts_with("/video/") {
+            shared_part(url)?;
+        }
         let id = ["/video/", "/bangumi/play/", "/cheese/play/"]
             .into_iter()
             .find_map(|prefix| path.strip_prefix(prefix))
@@ -165,6 +191,7 @@ pub struct Playback {
     pub durl: Vec<Stream>,
     pub quality: u32,
     pub qualities: Vec<Quality>,
+    advertised: Vec<u32>,
 }
 #[derive(Debug, Clone)]
 pub struct Subtitle {
@@ -445,13 +472,35 @@ impl Bilibili {
         if let Some(short) = share_link(&input)?
             && short.host_str() == Some("b23.tv")
         {
-            let response = self.client.get(short).send().await?;
-            input = response
-                .headers()
-                .get("location")
-                .and_then(|v| v.to_str().ok())
-                .ok_or_else(|| Error::Protocol("短链接没有返回跳转地址".into()))?
-                .to_owned();
+            let part = shared_part(&short)?;
+            let id = short.path().trim_matches('/');
+            let mut dest = if matches!(
+                parse_ref(id),
+                Ok(ContentRef::Video(_) | ContentRef::Archive(_))
+            ) {
+                Url::parse(&format!("https://www.bilibili.com/video/{id}")).unwrap()
+            } else {
+                let response = self.client.get(short).send().await?;
+                let location = response
+                    .headers()
+                    .get("location")
+                    .and_then(|v| v.to_str().ok())
+                    .ok_or_else(|| Error::Protocol("短链接没有返回跳转地址".into()))?;
+                share_link(location)?.ok_or_else(|| Error::Protocol("短链接跳转地址无效".into()))?
+            };
+            if let Some(part) = part {
+                match shared_part(&dest)? {
+                    Some(other) if other != part => {
+                        return Err(Error::Invalid("短链接中的分 P 参数不一致".into()));
+                    }
+                    None => {
+                        dest.query_pairs_mut()
+                            .append_pair("p", &(part + 1).to_string());
+                    }
+                    _ => {}
+                }
+            }
+            input = dest.to_string();
         }
         let reference = parse_ref(&input)?;
         let (path, key, id, kind, signed) = match reference {
@@ -477,11 +526,16 @@ impl Bilibili {
             content.preferred_cid = page.cid.clone();
         } else if kind == "video"
             && let Some(url) = share_link(&input)?
-            && let Some((_, part)) = url.query_pairs().find(|(k, _)| k == "p")
+            && let Some(part) = shared_part(&url)?
         {
-            let number = part.parse::<usize>().ok().and_then(|n| n.checked_sub(1));
-            let p = number
-                .and_then(|n| data["pages"].get(n))
+            let p = data["pages"]
+                .get(part)
+                .filter(|p| {
+                    content
+                        .pages
+                        .iter()
+                        .any(|page| page.cid == string(p, "cid"))
+                })
                 .ok_or_else(|| Error::Invalid("链接指定的分 P 不存在".into()))?;
             content.preferred_cid = string(p, "cid");
         }
@@ -523,18 +577,98 @@ impl Bilibili {
         playback_from_response(data)
     }
 
+    // A high-qn response may skip Large View or individual SDR levels. Never
+    // present an advertised tier until an actual stream confirms its codec.
+    pub async fn discover(&self, page: &ContentPage) -> Result<Playback> {
+        let mut primary = self.playback(page, 127).await?;
+        for id in [80, 112, 116, 120, 122, 100] {
+            if primary.qualities.iter().any(|q| q.id == id)
+                || !(primary.advertised.contains(&id)
+                    || (id == 122
+                        && !primary.video.is_empty()
+                        && primary.qualities.iter().all(|q| q.id < 122)))
+            {
+                continue;
+            }
+            let Ok(other) = self.playback(page, id).await else {
+                continue;
+            };
+            primary
+                .qualities
+                .extend(other.qualities.into_iter().filter(|q| q.id == id));
+            primary.audio.extend(other.audio);
+        }
+        sort_qualities(&mut primary.qualities);
+        primary.qualities.dedup_by_key(|q| (q.id, q.codec));
+        Ok(primary)
+    }
+
+    // Keep the selected video response intact. Some SDR requests omit the
+    // preferred audio, especially 122, even when another qn returns it.
+    pub async fn selected(
+        &self,
+        page: &ContentPage,
+        qn: u32,
+        audio: Option<u32>,
+    ) -> Result<Playback> {
+        let qn = if qn == 0 { 127 } else { qn };
+        let mut selected = self.playback(page, qn).await?;
+        if let Some(wanted) = audio
+            && selected.durl.is_empty()
+        {
+            for probe in [127, 80, 112, 116, 120] {
+                if probe == qn || (probe != 127 && (probe >= qn || qn > 122 || qn == 100)) {
+                    continue;
+                }
+                if selected.audio.iter().any(|s| {
+                    if wanted == 0 {
+                        s.audio_codec == "flac"
+                    } else {
+                        s.id == wanted
+                    }
+                }) {
+                    break;
+                }
+                if probe != 127
+                    && wanted == 0
+                    && selected
+                        .audio
+                        .iter()
+                        .any(|s| s.id == 30280 || s.id == 30250)
+                {
+                    break;
+                }
+                if let Ok(extra) = self.playback(page, probe).await {
+                    for track in extra.audio {
+                        if !selected
+                            .audio
+                            .iter()
+                            .any(|s| s.id == track.id && s.audio_codec == track.audio_codec)
+                        {
+                            selected.audio.push(track);
+                        }
+                    }
+                }
+            }
+        }
+        Ok(selected)
+    }
+
+    pub(crate) async fn player(&self, page: &ContentPage) -> Result<Value> {
+        self.api(
+            "/x/player/wbi/v2",
+            &[
+                ("aid", page.aid.clone()),
+                ("bvid", page.bvid.clone()),
+                ("cid", page.cid.clone()),
+            ],
+            true,
+        )
+        .await
+    }
+
     pub async fn subtitles(&self, page: &ContentPage) -> Result<Vec<Subtitle>> {
-        let data = self
-            .api(
-                "/x/player/wbi/v2",
-                &[
-                    ("aid", page.aid.clone()),
-                    ("bvid", page.bvid.clone()),
-                    ("cid", page.cid.clone()),
-                ],
-                true,
-            )
-            .await?;
+        let data = self.player(page).await?;
         let Some(items) = data["subtitle"]["subtitles"].as_array() else {
             return Ok(Vec::new());
         };
@@ -589,14 +723,23 @@ impl Bilibili {
 }
 
 pub fn content_from_response(data: &Value, kind: &str) -> Result<Content> {
-    let title = string(data, "title");
+    let mut title = string(data, "title");
+    if title.trim().is_empty() {
+        title = ["bvid", "aid", "season_id"]
+            .iter()
+            .map(|k| string(data, k))
+            .find(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| "未命名".into());
+    }
     let cover = string(data, if kind == "video" { "pic" } else { "cover" });
     let cover = if cover.is_empty() {
         cover
     } else {
         secure_resource_url(&cover)?
     };
+    let interactive = kind == "video" && number(&data["rights"], "is_stein_gate") == 1;
     if kind == "video"
+        && !interactive
         && let Some(sections) = data["ugc_season"]["sections"].as_array()
     {
         let season = &data["ugc_season"];
@@ -693,7 +836,7 @@ pub fn content_from_response(data: &Value, kind: &str) -> Result<Content> {
     let mut pages = Vec::new();
     for (index, item) in items.iter().enumerate() {
         let cid = string(item, "cid");
-        if cid.is_empty() || cid == "0" {
+        if cid.is_empty() || cid == "0" || (interactive && cid != string(data, "cid")) {
             continue;
         }
         let mut page_title = string(
@@ -727,11 +870,11 @@ pub fn content_from_response(data: &Value, kind: &str) -> Result<Content> {
             } else {
                 string(item, "id")
             },
-            kind: kind.into(),
-            index: index as u32 + 1,
+            kind: if interactive { "interactive" } else { kind }.into(),
+            index: if interactive { 1 } else { index as u32 + 1 },
             title: page_title,
             content_title: title.clone(),
-            total_episodes: items.len() as u32,
+            total_episodes: if interactive { 1 } else { items.len() as u32 },
             duration: number(item, "duration") / if kind == "video" { 1 } else { 1000 },
             cover: if item["cover"].is_string() && !string(item, "cover").is_empty() {
                 secure_resource_url(&string(item, "cover"))?
@@ -847,6 +990,12 @@ pub fn playback_from_response(data: &Value) -> Result<Playback> {
     }
     let quality = number(data, "quality") as u32;
     let quality_name = |id: u32| -> String {
+        if id == 122 {
+            return "大视界 4K · SDR 增强".into();
+        }
+        if id == 100 {
+            return "智能修复".into();
+        }
         if let Some(formats) = data["support_formats"].as_array()
             && let Some(format) = formats.iter().find(|f| number(f, "quality") as u32 == id)
         {
@@ -859,7 +1008,6 @@ pub fn playback_from_response(data: &Value) -> Result<Playback> {
             127 => "8K",
             126 => "杜比视界",
             125 => "HDR",
-            122 => "大视界 4K",
             120 => "4K",
             116 => "1080P 60帧",
             112 => "1080P 高码率",
@@ -895,7 +1043,7 @@ pub fn playback_from_response(data: &Value) -> Result<Playback> {
             codec_label: "DURL".into(),
         });
     }
-    qualities.sort_by_key(|q| (std::cmp::Reverse(q.id), q.codec));
+    sort_qualities(&mut qualities);
     qualities.dedup_by_key(|q| (q.id, q.codec));
     if video.is_empty() && audio.is_empty() && durl.is_empty() {
         return Err(Error::Protocol("未找到可下载的媒体流".into()));
@@ -906,7 +1054,36 @@ pub fn playback_from_response(data: &Value) -> Result<Playback> {
         durl,
         quality,
         qualities,
+        advertised: data["accept_quality"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_u64)
+            .chain(
+                data["support_formats"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|f| number(f, "quality")),
+            )
+            .filter_map(|id| u32::try_from(id).ok())
+            .collect(),
     })
+}
+
+fn sort_qualities(items: &mut [Quality]) {
+    items.sort_by_key(|q| (q.id == 100, std::cmp::Reverse(q.id), q.codec));
+}
+
+impl Playback {
+    pub fn fallback(&self, requested: u32) -> Option<&Quality> {
+        self.qualities.iter().find(|q| {
+            if requested == 100 {
+                return q.id == 100;
+            }
+            q.id != 100 && (requested > 122 || !matches!(q.id, 125 | 126))
+        })
+    }
 }
 
 pub(crate) async fn bounded_bytes(mut response: Response, limit: usize) -> Result<Vec<u8>> {

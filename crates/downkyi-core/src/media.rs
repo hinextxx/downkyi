@@ -23,6 +23,15 @@ fn media_tools_dir() -> Result<PathBuf> {
     Ok(parent.join("ffmpeg"))
 }
 
+fn startup_error(tool: &str, e: std::io::Error) -> Error {
+    let advice = match e.kind() {
+        std::io::ErrorKind::NotFound => "请重新下载完整的应用包，保留内置媒体工具",
+        std::io::ErrorKind::PermissionDenied => "请检查可执行权限和系统安全设置",
+        _ => "请确认安装包与系统版本及处理器架构匹配",
+    };
+    Error::Media(format!("无法启动内置 {tool}，{advice}（{e}）"))
+}
+
 /// FFmpeg is one bounded child process; cancellation always waits for it to stop.
 async fn run(ffmpeg: &Path, args: &[String], cancel: &CancellationToken) -> Result<()> {
     let mut child = Command::new(ffmpeg)
@@ -32,7 +41,7 @@ async fn run(ffmpeg: &Path, args: &[String], cancel: &CancellationToken) -> Resu
         .stderr(Stdio::piped())
         .kill_on_drop(true)
         .spawn()
-        .map_err(|e| Error::Media(format!("无法启动内置 FFmpeg：{e}")))?;
+        .map_err(|e| startup_error("FFmpeg", e))?;
     let mut stderr = child
         .stderr
         .take()
@@ -59,6 +68,23 @@ async fn run(ffmpeg: &Path, args: &[String], cancel: &CancellationToken) -> Resu
     let diagnostic = reader
         .await
         .map_err(|_| Error::Media("读取 FFmpeg 输出失败".into()))??;
+    if result.is_err()
+        && !matches!(result, Err(Error::Cancelled))
+        && [
+            "dyld:",
+            "library not loaded",
+            "bad cpu type",
+            "symbol not found",
+            "version 'glibc",
+            "error while loading shared libraries",
+        ]
+        .iter()
+        .any(|marker| diagnostic.to_ascii_lowercase().contains(marker))
+    {
+        return Err(Error::Media(
+            "内置 FFmpeg 与当前系统不兼容，请检查系统版本和安装包架构".into(),
+        ));
+    }
     match result {
         Err(Error::Media(message)) => Err(Error::Media(format!(
             "{message}。{}",
@@ -234,7 +260,7 @@ async fn inspect(probe: &Path, path: &Path, cancel: &CancellationToken) -> Resul
         .stdout(Stdio::piped())
         .kill_on_drop(true)
         .spawn()
-        .map_err(|e| Error::Media(format!("无法启动内置 ffprobe：{e}")))?;
+        .map_err(|e| startup_error("ffprobe",e))?;
     let stdout = child
         .stdout
         .take()

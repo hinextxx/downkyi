@@ -4,13 +4,15 @@
 
 DownKyi Native 在 Rust 与 NSH 上重写了 [DownKyiCore](https://github.com/crazysmile-PhD/downkyicore) 的部分功能，参考其内容解析、分段传输、任务恢复和媒体处理行为。感谢 DownKyiCore 和原版哔哩下载姬的开发者与贡献者。
 
-本项目的 [GPL v3 许可文本](LICENSE) 与 [DownKyiCore 参考版本的许可证](https://github.com/crazysmile-PhD/downkyicore/blob/bb7cc2a2953b4c557d2b16babf0da31d00e0086d/LICENSE) 一致。
+离线互动播放器 [player.html](crates/downkyi-core/src/interactive/player.html) 改编自 [DownKyiCore 的视频模块](https://github.com/crazysmile-PhD/downkyicore/tree/b89d4a21fac7c489c902253c9d46a81829190683/src/DownKyi.Core/BiliApi/Video) 中的 InteractiveVideoPlayer、InteractivePanoramaPlayer 和 InteractiveVideoExtrasPlayer。原作者为 DownKyiCore 贡献者，沿用 GPL v3 许可。本项目合并了模板和脚本，加入本地内容策略，并在 Rust 中生成剧情与字幕、弹幕数据。
+
+本项目的 [GPL v3 许可文本](LICENSE) 与 [DownKyiCore 参考版本的许可证](https://github.com/crazysmile-PhD/downkyicore/blob/b89d4a21fac7c489c902253c9d46a81829190683/LICENSE) 一致。
 
 ## 框架与媒体工具
 
 | 项目 | 用途 | 许可声明 |
 | --- | --- | --- |
-| [NSH](https://github.com/longbridge/nsh/tree/v0.9.0) | Rust 和 TSX 运行时、桌面宿主与基础控件 | Apache-2.0 |
+| [NSH](https://github.com/longbridge/nsh/tree/v0.11.0) | Rust 和 TSX 运行时、桌面宿主与基础控件 | Apache-2.0 |
 | [Turso](https://github.com/tursodatabase/turso) | 本地嵌入式数据库 | MIT |
 | [FFmpeg 9.1](https://github.com/FFmpeg/FFmpeg/tree/n9.1) | 独立的 `ffmpeg` 与 `ffprobe` 可执行文件 | [FFmpeg 许可说明](https://github.com/FFmpeg/FFmpeg/blob/n9.1/LICENSE.md) |
 
@@ -20,7 +22,7 @@ DownKyi Native 在 Rust 与 NSH 上重写了 [DownKyiCore](https://github.com/cr
 
 ## BBDown
 
-[DownKyiCore 的第三方声明](https://github.com/crazysmile-PhD/downkyicore/blob/bb7cc2a2953b4c557d2b16babf0da31d00e0086d/THIRD-PARTY-NOTICES.md) 说明其 HTTP 分段下载流程参考了 [BBDown](https://github.com/aliveranme/BBDown/tree/10e1049aaa11abab81a01c4b18a2996ab2ad815b)。这里保留该部分的原始许可声明。
+[DownKyiCore 的第三方声明](https://github.com/crazysmile-PhD/downkyicore/blob/b89d4a21fac7c489c902253c9d46a81829190683/THIRD-PARTY-NOTICES.md) 说明其 HTTP 分段下载流程参考了 [BBDown](https://github.com/aliveranme/BBDown/tree/10e1049aaa11abab81a01c4b18a2996ab2ad815b)。这里保留该部分的原始许可声明。
 
 MIT License
 

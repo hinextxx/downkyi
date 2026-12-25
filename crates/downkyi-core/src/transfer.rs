@@ -21,7 +21,7 @@ use tokio_util::sync::CancellationToken;
 use url::Url;
 
 const SEGMENT: u64 = 20 * 1024 * 1024;
-const CHECKPOINT: u64 = 1024 * 1024;
+const CHECKPOINT: u64 = 4 * 1024 * 1024;
 const STALL: Duration = Duration::from_secs(60);
 pub type Progress = Arc<dyn Fn(u64, u64) + Send + Sync>;
 
@@ -72,7 +72,7 @@ async fn read_ledger(target: &Path) -> Result<Option<Ledger>> {
         Err(e) => Err(e.into()),
     }
 }
-async fn hash_file(path: &Path) -> Result<(u64, String)> {
+pub(crate) async fn hash_file(path: &Path) -> Result<(u64, String)> {
     let mut file = fs::File::open(path).await?;
     let mut hash = Sha256::new();
     let mut total = 0;
@@ -87,15 +87,15 @@ async fn hash_file(path: &Path) -> Result<(u64, String)> {
     }
     Ok((total, hex(hash.finalize())))
 }
-pub async fn identical(left: &Path, right: &Path) -> Result<bool> {
-    if fs::symlink_metadata(right).await?.file_type().is_symlink() {
-        return Ok(false);
-    }
-    Ok(hash_file(left).await? == hash_file(right).await?)
-}
 pub async fn complete(target: &Path) -> Result<bool> {
-    let Some(ledger) = read_ledger(target).await? else {
-        return Ok(false);
+    let ledger = match read_ledger(target).await {
+        Ok(Some(ledger)) => ledger,
+        Ok(None) => return Ok(false),
+        Err(Error::ResumeRejected) => {
+            reset(target).await?;
+            return Ok(false);
+        }
+        Err(err) => return Err(err),
     };
     if ledger.complete_digest.is_empty() {
         return Ok(false);
@@ -187,14 +187,25 @@ async fn probe_source<'a>(
     client: &Client,
     url: &'a str,
     alternate: Option<&'a str>,
+    range: (u64, u64),
 ) -> Result<(&'a str, Option<&'a str>, Response)> {
     let probe = |source| async move {
-        let response = get(client, source, Some((0, 0)), "").await?;
+        let response = get(client, source, Some(range), "").await?;
         if response.status() == StatusCode::PARTIAL_CONTENT {
             let (start, end, total) = content_range(&response)?;
-            if start != 0 || end != 0 || total == 0 || total > 256 * 1024 * 1024 * 1024 {
+            if total == 0
+                || total > 256 * 1024 * 1024 * 1024
+                || start != range.0
+                || start > end
+                || end != range.1.min(total - 1)
+                || response
+                    .content_length()
+                    .is_some_and(|n| n != end - start + 1)
+            {
                 return Err(Error::ResumeRejected);
             }
+        } else if response.status() != StatusCode::OK {
+            return Err(Error::ResumeRejected);
         }
         Ok(response)
     };
@@ -253,13 +264,29 @@ pub async fn download(
     cancel: CancellationToken,
     progress: Progress,
 ) -> Result<()> {
-    if complete(target).await? {
-        return Ok(());
-    }
     if cancel.is_cancelled() {
         return Err(Error::Cancelled);
     }
-    let (url, alternate, mut probe) = tokio::select! {_=cancel.cancelled()=>return Err(Error::Cancelled),response=probe_source(client,url,alternate)=>response?};
+    let saved = read_ledger(target).await?;
+    // Request the first missing range itself. Reuse the response only after
+    // checking the ledger, entity validator and exact Content-Range below.
+    let range = match &saved {
+        None => (0, SEGMENT - 1),
+        Some(old) => {
+            if old.resource != resource || old.version != 1 || old.chunks.is_empty() {
+                return Err(Error::ResumeRejected);
+            }
+            old.chunks
+                .iter()
+                .find_map(|c| {
+                    let offset = c.start.checked_add(c.written)?;
+                    (offset <= c.end && c.end < old.total && c.end - offset < SEGMENT)
+                        .then_some((offset, c.end))
+                })
+                .unwrap_or((0, 0))
+        }
+    };
+    let (url, alternate, mut probe) = tokio::select! {_=cancel.cancelled()=>return Err(Error::Cancelled),response=probe_source(client,url,alternate,range)=>response?};
     if probe.status() != StatusCode::PARTIAL_CONTENT {
         let total = probe
             .content_length()
@@ -304,11 +331,8 @@ pub async fn download(
     }
     let (start, end, total) = content_range(&probe)?;
     let strong_validator = validator(&probe);
-    let sample = tokio::select! {_=cancel.cancelled()=>return Err(Error::Cancelled),result=crate::bilibili::bounded_bytes(probe,1)=>result?};
-    if start != 0 || end != 0 || total == 0 || sample.len() != 1 {
-        return Err(Error::ResumeRejected);
-    }
-    let mut ledger = if let Some(saved) = read_ledger(target).await? {
+    let mut first_response = Some(probe);
+    let mut ledger = if let Some(saved) = saved {
         if saved.version != 1
             || saved.resource != resource
             || saved.total != total
@@ -341,16 +365,30 @@ pub async fn download(
         if chunk.start != expected
             || chunk.end < chunk.start
             || chunk.end >= total
+            || chunk.end - chunk.start >= SEGMENT
             || chunk.written > chunk.end - chunk.start + 1
         {
             return Err(Error::ResumeRejected);
         }
         expected = chunk.end + 1;
+        if cancel.is_cancelled() {
+            return Err(Error::Cancelled);
+        }
         let path = chunk_path(target, index);
         if chunk.written == 0 {
             continue;
         }
-        let file = fs::OpenOptions::new().write(true).open(&path).await?;
+        let file = fs::OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .await
+            .map_err(|e| {
+                if e.kind() == std::io::ErrorKind::NotFound {
+                    Error::ResumeRejected
+                } else {
+                    e.into()
+                }
+            })?;
         if file.metadata().await?.len() < chunk.written {
             return Err(Error::ResumeRejected);
         }
@@ -361,13 +399,10 @@ pub async fn download(
         }
         if ledger.validator.is_empty() {
             // Without a strong validator compare every saved byte against the source.
-            let mut response = get(
-                client,
-                url,
-                Some((chunk.start, chunk.start + chunk.written - 1)),
-                "",
-            )
-            .await?;
+            let mut response = tokio::select! {
+                _=cancel.cancelled()=>return Err(Error::Cancelled),
+                response=get(client,url,Some((chunk.start,chunk.start+chunk.written-1)),"")=>response?,
+            };
             if response.status() != StatusCode::PARTIAL_CONTENT
                 || content_range(&response)?
                     != (chunk.start, chunk.start + chunk.written - 1, total)
@@ -376,10 +411,10 @@ pub async fn download(
             }
             let mut hash = Sha256::new();
             let mut size = 0;
-            while let Some(bytes) = tokio::time::timeout(STALL, response.chunk())
-                .await
-                .map_err(|_| Error::Protocol("续传验证超时".into()))??
-            {
+            while let Some(bytes) = tokio::select! {
+                _=cancel.cancelled()=>return Err(Error::Cancelled),
+                part=tokio::time::timeout(STALL,response.chunk())=>part.map_err(|_|Error::Protocol("续传验证超时".into()))??,
+            } {
                 size += bytes.len() as u64;
                 hash.update(&bytes);
             }
@@ -391,6 +426,11 @@ pub async fn download(
     if expected != total {
         return Err(Error::ResumeRejected);
     }
+    progress(ledger.chunks.iter().map(|c| c.written).sum(), total);
+    let initial = ledger
+        .chunks
+        .iter()
+        .position(|c| c.start + c.written == start && c.end == end);
     ledger.complete_digest.clear();
     save(target, &ledger).await?;
     let state = Arc::new(Mutex::new(ledger));
@@ -403,9 +443,15 @@ pub async fn download(
             let cancel = group.clone();
             let progress = progress.clone();
             let budget = &budget;
+            let response = if Some(index) == initial {
+                first_response.take()
+            } else {
+                None
+            };
             async move {
                 download_chunk(
                     client, url, alternate, budget, target, index, state, cancel, progress,
+                    response,
                 )
                 .await
             }
@@ -447,6 +493,9 @@ pub async fn download(
             if n == 0 {
                 break;
             }
+            if cancel.is_cancelled() {
+                return Err(Error::Cancelled);
+            }
             hash.update(&buffer[..n]);
             output.write_all(&buffer[..n]).await?;
             length += n as u64;
@@ -475,6 +524,7 @@ async fn download_chunk(
     state: Arc<Mutex<Ledger>>,
     cancel: CancellationToken,
     progress: Progress,
+    initial: Option<Response>,
 ) -> Result<()> {
     let (chunk, total, strong) = {
         let state = state.lock().await;
@@ -510,7 +560,12 @@ async fn download_chunk(
         .write(true)
         .open(&path)
         .await?;
-    let mut response = tokio::select! {_=cancel.cancelled()=>return Err(Error::Cancelled),response=get(client,url,Some((chunk.start+chunk.written,chunk.end)),&strong)=>response?};
+    let mut response = match initial {
+        Some(response) => response,
+        None => {
+            tokio::select! {_=cancel.cancelled()=>return Err(Error::Cancelled),response=get(client,url,Some((chunk.start+chunk.written,chunk.end)),&strong)=>response?}
+        }
+    };
     if response.status() != StatusCode::PARTIAL_CONTENT
         || content_range(&response)? != (chunk.start + chunk.written, chunk.end, total)
         || (!strong.is_empty() && validator(&response) != strong)
@@ -562,7 +617,7 @@ async fn download_chunk(
             let Some(bytes)=next else {break;};
             if written+bytes.len() as u64>chunk.end-chunk.start+1 {return Err(Error::ResumeRejected);}
             file.write_all(&bytes).await?; hash.update(&bytes); written+=bytes.len() as u64;
-            if written-checkpoint>=CHECKPOINT || last.elapsed()>=Duration::from_secs(1) {
+            if written<length && (written-checkpoint>=CHECKPOINT || last.elapsed()>=Duration::from_secs(2)) {
                 file.sync_all().await?;
                 let mut state=state.lock().await;
                 state.chunks[index].written=written; state.chunks[index].digest=hex(hash.clone().finalize());
@@ -574,6 +629,9 @@ async fn download_chunk(
         if written!=chunk.end-chunk.start+1 {return Err(Error::Protocol("媒体分段提前结束".into()));}
         Ok(())
     }.await;
+    if written == checkpoint {
+        return result;
+    }
     file.sync_all().await?;
     let mut state = state.lock().await;
     state.chunks[index].written = written;

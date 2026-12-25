@@ -133,6 +133,9 @@ impl DownloadPlan {
         format!("{}:{}", self.page.cid, self.selection.key())
     }
     pub fn output_paths(&self) -> Vec<PathBuf> {
+        if self.page.kind == "interactive" {
+            return vec![self.output_dir.join(&self.stem)];
+        }
         let mut paths = Vec::new();
         if self.selection.has_media() {
             paths.push(self.media_path());
@@ -334,7 +337,28 @@ pub fn safe_filename(value: &str) -> String {
     }
     let name = name.trim().trim_end_matches(['.', ' ']);
     if name.is_empty() {
-        "untitled".into()
+        return "未命名".into();
+    }
+    // Device names remain reserved on Windows even with a file extension.
+    let base = name
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .trim_end()
+        .to_ascii_uppercase();
+    let device = matches!(
+        base.as_str(),
+        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+    ) || ["COM", "LPT"].iter().any(|p| {
+        base.strip_prefix(p).is_some_and(|s| {
+            matches!(
+                s,
+                "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
+            )
+        })
+    });
+    if device {
+        format!("_{name}")
     } else {
         name.into()
     }

@@ -10,7 +10,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let content = client.resolve(&input).await?;
     println!("{} · {} 个分集", content.title, content.pages.len());
     println!("首个分集时长：{} 秒", content.pages[0].duration);
-    let playback = client.playback(&content.pages[0], 80).await?;
+    let page = content
+        .pages
+        .iter()
+        .find(|p| p.cid == content.preferred_cid)
+        .unwrap_or(&content.pages[0]);
+    println!("已选第 {} 项 · {}", page.index, page.kind);
+    let playback = client.discover(page).await?;
     for quality in playback.qualities {
         println!("{} · {}", quality.label, quality.codec_label);
     }

@@ -107,3 +107,28 @@ test("groups changed quality decisions without resubmitting the successful item"
   expect(app.texts().join(" ")).toContain("提交 p3:80:7:VA, p1:80:7:VA, p2:80:7:VA");
   expect(app.enabled("加入 0 个下载任务")).toBe(false);
 });
+
+test("refreshing preserves selections by cid even when page handles change", async () => {
+  const app = await open("./tests/fixtures/new-download.tsx", { platform: "macos", width: 1100, height: 900 });
+  await app.type("id:content-address", "refresh"); await app.press("解析内容");
+  await app.waitUntil(() => app.enabled("加入 3 个下载任务"));
+  await app.press("2. 第 2 集");
+  await app.press("id:series-quality"); await app.press("720P 高清");
+  await app.press("id:series-format"); await app.press("AV1");
+  await app.press("解析内容");
+  await app.waitUntil(() => app.enabled("加入 2 个下载任务") && app.shows("id:episode-quality-r2-1"));
+  await app.press("加入 2 个下载任务");
+  await app.waitFor("已加入 2 个任务");
+  expect(app.texts()).toContain("媒体请求 5 · 提交 r2-1:64:13:VA, r2-3:64:13:VA");
+});
+
+test("interactive stories always include the video and explain offline playback", async () => {
+  const app = await open("./tests/fixtures/new-download.tsx", { platform: "macos", width: 900, height: 740, colorScheme: "dark" });
+  await app.type("id:content-address", "story"); await app.press("解析内容");
+  await app.waitUntil(() => app.enabled("加入 1 个下载任务"));
+  expect(app.texts().join(" ")).toContain("index.html");
+  expect(app.enabled("视频")).toBe(false);
+  await app.press("加入 1 个下载任务");
+  await app.waitFor("已加入 1 个任务");
+  expect(app.texts().join(" ")).toContain("提交 p1:80:7:VA");
+});

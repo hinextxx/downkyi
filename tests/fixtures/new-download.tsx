@@ -16,11 +16,13 @@ function Fixture() {
   const failPrepare = signal(false), failSubmit = signal(false);
   const attempts = new Map<string, number>(), submissions = new Map<string, number>();
   const releases: (() => void)[] = [], submitReleases: (() => void)[] = [];
+  let resolution = 0;
   const api: DownloadApi = {
     async resolve(input) {
-      const prefix = input === "new" ? "new" : "p";
-      return { preferredId: input === "part" ? "p2" : "", title: prefix === "new" ? "新内容" : "示例内容", description: "", cover: "", pages: [1, 2, 3].map((i) => ({
-        id: `${prefix}${i}`, index: i, title: i === 3 ? "第 3 集：较长的分集标题，与勾选、画质及格式同时展示" : `第 ${i} 集`, duration: 30,
+      resolution++;
+      const prefix = input === "new" ? "new" : input === "refresh" ? "r" + resolution + "-" : "p";
+      return { interactive: input === "story", preferredId: input === "part" ? "p2" : "", title: prefix === "new" ? "新内容" : "示例内容", description: "", cover: "", pages: (input === "story" ? [1] : [1, 2, 3]).map((i) => ({
+        id: `${prefix}${i}`, cid: String(i), index: i, title: i === 3 ? "第 3 集：较长的分集标题，与勾选、画质及格式同时展示" : `第 ${i} 集`, duration: 30,
       })) };
     },
     async prepare(id) {

@@ -26,8 +26,10 @@
 
 ## 功能亮点
 
-- **整剧统一，单集可调**　粘贴视频、番剧或课程链接，也可输入 BV 号或 av 号。选集时直接选择画质和 AVC、HEVC、AV1 编码。「整剧全集」只显示所选分集共同支持的选项。
+- **轻量高性能的原生界面**　基于 [NSH](https://github.com/longbridge/nsh) 的系统原生控件按需刷新下载进度，减少 CPU 和内存占用，让批量下载时的操作依然流畅。
+- **整剧统一，单集可调**　粘贴视频、番剧或课程链接，也可输入 BV 号或 av 号。选集时直接选择画质和 AVC、HEVC、AV1 编码。「整剧全集」只显示所选分集共同支持的选项。刷新同一链接会保留已勾选的分集和仍可用的画质、编码。
 - **批量管理与断点续传**　按来源分组，按标题、BV／av 号或任务状态查找。可以单独暂停、继续和重试，也可以一次重试所有失败项。
+- **离线播放互动视频**　一次下载各条剧情分支，相同片段只保存一份。用浏览器打开视频文件夹中的 `index.html` 即可选择剧情，播放时请保留同目录的 `videos` 文件夹。
 - **按标题整理文件**　同一部作品的分集默认存入同一个文件夹。共 8 集时从 `1` 开始，15 集时从 `01` 开始。遇到重名文件会追加编号，保留原文件。
 - **按需保存音视频和附件**　支持 DASH 和 DURL。单独保存音频时保留原编码，还可选 JPEG 封面、SRT 字幕、XML 和 ASS 弹幕。封面可嵌入 MP4。
 - **本地存储与深色模式**　可选浅色、深色或跟随系统。任务和设置保存在本地嵌入式 [Turso](https://github.com/tursodatabase/turso) 数据库，macOS 登录凭据保存在系统钥匙串中。
@@ -54,11 +56,11 @@
 > [!IMPORTANT]
 > macOS 版本使用 ad hoc 签名，未经 Apple 公证。Windows 版本未签名。系统可能阻止首次打开。正式版可对照同一版本的 `SHA256SUMS` 校验文件。Windows 和 Linux 的账号登录仅在当前会话有效。
 
-仅下载你有权获取的内容。画质、音轨和字幕取决于来源与账号权限。如果某集的画质失效，可以在「下载任务」中确认改用最高可用画质，也可以在设置中开启自动切换。
+仅下载你有权获取的内容。画质、音轨和字幕取决于来源与账号权限。互动视频的播放还取决于浏览器支持的编码，建议优先选 AVC。如果某集的画质失效，可以在「下载任务」中确认改用最高可用画质，也可以在设置中开启自动切换。
 
 ## 从源码运行
 
-以下以 macOS 为例，需要 Xcode Command Line Tools、支持 Rust 2024 edition 的稳定工具链和 [NSH 0.9.0](https://github.com/longbridge/nsh/releases/tag/v0.9.0)。
+以下以 macOS 为例，需要 Xcode Command Line Tools、支持 Rust 2024 edition 的稳定工具链和 [NSH 0.11.0](https://github.com/longbridge/nsh/releases/tag/v0.11.0)。
 
 ```sh
 git clone https://github.com/hinextxx/downkyi.git
@@ -78,6 +80,6 @@ cd downkyi
 
 ## 致谢与许可
 
-DownKyi Native 使用 Rust 和 [NSH](https://github.com/longbridge/nsh) 独立实现，参考了 [DownKyiCore](https://github.com/crazysmile-PhD/downkyicore) 的协议处理和下载行为。感谢哔哩下载姬、DownKyiCore 及其贡献者。当前[参考版本](https://github.com/crazysmile-PhD/downkyicore/commit/bb7cc2a2953b4c557d2b16babf0da31d00e0086d)中的工具箱、个人收藏与历史记录尚未移植。
+DownKyi Native 使用 Rust 和 [NSH](https://github.com/longbridge/nsh) 重写，参考了 [DownKyiCore](https://github.com/crazysmile-PhD/downkyicore) 的协议处理和下载行为，互动视频离线播放页改编自该项目。感谢哔哩下载姬、DownKyiCore 及其贡献者。当前[参考版本](https://github.com/crazysmile-PhD/downkyicore/commit/b89d4a21fac7c489c902253c9d46a81829190683)中的工具箱、个人收藏与历史记录尚未移植。
 
 项目按 [GPL-3.0-only](LICENSE) 许可发布。依赖、媒体工具及上游归属见[第三方声明](THIRD-PARTY-NOTICES.md)。

@@ -1,8 +1,10 @@
 //! Headless protocol, durable tasks and media execution for DownKyi.
+mod artifacts;
 pub mod bilibili;
 mod credentials;
 pub mod danmaku;
 pub mod engine;
+mod interactive;
 pub mod media;
 pub mod model;
 pub mod storage;
@@ -41,6 +43,7 @@ impl Error {
         let advice = match self {
             Error::Network(_) => "请检查网络连接后重试。",
             Error::Io(_) => "请检查保存目录的权限和可用空间。",
+            Error::Media(reason) if reason.contains("内置") => return self.to_string(),
             Error::Media(_) => "请检查剩余空间，重试后仍失败可改选其他编码。",
             Error::ResumeRejected => "请重试以重新获取媒体资源。",
             Error::Api { code: -101, .. } => "请重新登录 Bilibili。",
