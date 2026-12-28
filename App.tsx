@@ -2,11 +2,12 @@ import { cleanup, keymap, mount, signal, Text, View } from "nsh";
 import { Application, Menu, currentWindow, isAvailable } from "nsh/desktop";
 import { Action, ErrorMessage, Navigation, NavItem } from "./ui/controls";
 import { backend, error, ready, refresh, snapshot } from "./ui/state";
-import { NewDownload, draft } from "./ui/new-download";
+import { NewDownload } from "./ui/new-download";
 import { TasksPage } from "./ui/tasks";
 import { SettingsPage } from "./ui/settings";
 import { AccountPage } from "./ui/account";
 import { flushAppearance, restoreAppearance } from "./ui/appearance";
+import { downloadsBusy, requestUpdate, watchUpdates } from "./ui/updates";
 
 function App() {
   const page = signal("tasks"); let disposed = false; let refreshing = false; let quitting = false;
@@ -20,15 +21,23 @@ function App() {
     }
     catch (cause) { if (!disposed) error.set(String(cause)); }
   }
+  let stopping: Promise<void> | undefined;
+  function shutdown() {
+    quitting = true;
+    // Also start checkpointing on a restart initiated by the NSH update window.
+    return stopping ??= flushAppearance().then(async () => {
+      if (ready()) await backend.shutdown();
+    });
+  }
   async function quit() {
-    if (quitting) return; quitting = true;
-    try { await flushAppearance(); await backend.shutdown(); Application.quit(); }
-    catch (cause) { error.set(String(cause)); quitting = false; }
+    if (quitting) return;
+    try { await shutdown(); Application.quit(); }
+    catch (cause) { error.set(String(cause)); stopping = undefined; quitting = false; Application.cancelQuitRequest(); }
   }
   void initialize();
   const timer = setInterval(() => {
     if (!ready() || refreshing || disposed || quitting) return;
-    if (!draft.preparing() && !snapshot()?.tasks.some((task) => ["queued", "downloading", "pausing"].includes(task.phase))) return;
+    if (!downloadsBusy()) return;
     refreshing = true;
     void refresh()
       .catch((cause) => { if (!disposed) error.set(String(cause)); }).finally(() => { refreshing = false; });
@@ -36,11 +45,15 @@ function App() {
   cleanup(() => { disposed = true; clearInterval(timer); });
   keymap.bind("mod+n", () => page.set("new"));
   if (isAvailable) {
+    watchUpdates();
+    cleanup(Application.on("quitRequest", () => { void quit(); }));
+    cleanup(Application.on("quit", shutdown));
     const window = currentWindow();
     window.set({ closeOnPress: false, minSize: { width: 840, height: 600 } });
     window.on("closePress", () => { void quit(); });
     Menu.setApplicationMenu([
       { label: "DownKyi", submenu: [
+        { label: "检查更新…", onSelect: () => { void requestUpdate(); } },
         { label: "设置…", shortcut: "mod+,", onSelect: () => page.set("settings") },
         { type: "separator" }, { label: "退出 DownKyi", shortcut: "mod+q", onSelect: () => { void quit(); } },
       ] },
@@ -49,7 +62,7 @@ function App() {
     ]);
   }
   return <View class="flex-1 flex-row bg-background">
-    <View class="w-48 border-r border-border p-4 gap-2 bg-sidebar">
+    <View testID="sidebar" class="w-48 border-r border-border p-4 gap-2 bg-sidebar">
       <Text class="text-sidebar-foreground font-semibold text-lg px-3 py-3">DownKyi</Text>
       <Navigation>
         <NavItem label="下载任务" selected={page() === "tasks"} onPress={() => page.set("tasks")} />

@@ -284,6 +284,8 @@ pub struct Settings {
     pub embed_cover: bool,
     #[serde(default)]
     pub auto_quality: bool,
+    #[serde(default = "enabled")]
+    pub check_updates_on_launch: bool,
 }
 fn enabled() -> bool {
     true
@@ -298,6 +300,7 @@ impl Default for Settings {
             group_by_title: true,
             embed_cover: true,
             auto_quality: false,
+            check_updates_on_launch: true,
         }
     }
 }

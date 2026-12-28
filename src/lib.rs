@@ -141,6 +141,8 @@ pub struct SettingsView {
     pub embed_cover: bool,
     /// Allow highest available video quality if the selected pair disappears.
     pub auto_quality: bool,
+    /// Check for a signed desktop update once after launch, when downloads are idle.
+    pub check_updates_on_launch: bool,
 }
 /// The account's non-sensitive display state.
 #[non_exhaustive]
@@ -242,6 +244,7 @@ fn projection(s: downkyi_core::engine::Snapshot<TaskView>) -> SnapshotView {
             group_by_title: s.settings.group_by_title,
             embed_cover: s.settings.embed_cover,
             auto_quality: s.settings.auto_quality,
+            check_updates_on_launch: s.settings.check_updates_on_launch,
         },
         session: SessionView {
             logged_in: s.session.logged_in,
@@ -402,6 +405,7 @@ impl Backend {
                 group_by_title: settings.group_by_title,
                 embed_cover: settings.embed_cover,
                 auto_quality: settings.auto_quality,
+                check_updates_on_launch: settings.check_updates_on_launch,
             })
             .await
         })

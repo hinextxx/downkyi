@@ -30,6 +30,7 @@ __pycache__/
 !.env.example
 *.pem
 *.key
+*.secret
 *.p12
 *.pfx
 *.mobileprovision

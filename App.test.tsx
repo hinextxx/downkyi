@@ -22,7 +22,7 @@ test("remembers a fixed appearance and resumes following system changes", async 
   const app = await open(entry, { platform: "macos", colorScheme: "light" });
   await app.waitFor("暂无下载任务");
   await app.press("设置");
-  const foreground = () => app.spanStyle("text:DownKyi").color;
+  const foreground = () => app.spanStyle("id:sidebar >> text:DownKyi").color;
   const light = foreground();
   await app.press("role:radio[深色]");
   await app.waitUntil(() => foreground() !== light);
@@ -42,10 +42,10 @@ test("remembers a fixed appearance and resumes following system changes", async 
 
   const reopened = await open(entry, { platform: "macos", colorScheme: "light" });
   await reopened.waitFor("暂无下载任务");
-  expect(reopened.spanStyle("text:DownKyi").color).toBe(dark);
+  expect(reopened.spanStyle("id:sidebar >> text:DownKyi").color).toBe(dark);
   await reopened.press("设置");
   await reopened.press("role:radio[跟随系统]");
-  await reopened.waitUntil(() => reopened.spanStyle("text:DownKyi").color === light);
+  await reopened.waitUntil(() => reopened.spanStyle("id:sidebar >> text:DownKyi").color === light);
 }, 20000);
 
 test("navigates the sidebar as one keyboard group with arrows, Home and End", async () => {
@@ -72,7 +72,18 @@ test("navigates the sidebar as one keyboard group with arrows, Home and End", as
   await app.waitFor("暂无下载任务");
 });
 
-test("validates concurrency and persists independent MP4 cover and fallback settings", async () => {
+test("shows a manual update entry and explains why the development host cannot update", async () => {
+  const app = await open("./App.tsx", { platform: "macos", width: 1100, height: 760 });
+  await app.waitFor("暂无下载任务");
+  await app.press("设置");
+  await app.waitFor("关于 DownKyi");
+  app.onDialog(() => "知道了");
+  await app.press("role:button[检查更新]");
+  await app.waitUntil(() => app.dialogs().length > 0);
+  expect(app.dialogs()[0].message).toContain("打包后的 DownKyi");
+});
+
+test("validates concurrency and persists download and startup update settings", async () => {
   const openSettings = async () => {
     const app = await open("./App.tsx", { platform: "macos", width: 840, height: 600 });
     await app.waitFor("暂无下载任务");
@@ -82,10 +93,14 @@ test("validates concurrency and persists independent MP4 cover and fallback sett
   };
   const cover = "role:checkbox[下载封面时也将 JPEG 嵌入 MP4 视频]";
   const quality = "role:checkbox[所选画质或编码不可用时自动使用最高可用画质]";
+  const updates = "role:checkbox[启动时自动检查更新]";
   const count = "label:同时下载任务数（1–16，重启后生效）";
   const app = await openSettings();
   expect(app.accessibility(cover)?.checked).toBe("true");
   expect(app.accessibility(quality)?.checked).toBe("false");
+  expect(app.accessibility(updates)?.checked).toBe("true");
+  await app.press(updates);
+  expect(app.accessibility(updates)?.checked).toBe("false");
   await app.press(cover);
   await app.press(quality);
   await app.clear(count);
@@ -100,6 +115,8 @@ test("validates concurrency and persists independent MP4 cover and fallback sett
   const reopened = await openSettings();
   expect(reopened.accessibility(cover)?.checked).toBe("false");
   expect(reopened.accessibility(quality)?.checked).toBe("true");
+  expect(reopened.accessibility(updates)?.checked).toBe("false");
+  await reopened.press(updates);
   await reopened.press(cover);
   await reopened.press(quality);
   await reopened.press("保存设置");

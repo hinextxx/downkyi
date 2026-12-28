@@ -1,8 +1,12 @@
 {
   "name": "DownKyi",
   "id": "app.downkyi.native",
-  "version": "0.2.0",
-  "build": 3,
+  "version": "0.3.0",
+  "build": 4,
+  "updater": {
+    "github": "hinextxx/downkyi",
+    "publicKey": "tHXjWrxMhD8BEEAfzaFs8G2016YZOK85lURyP6vkS+o="
+  },
   "rust": ".",
   "window": {
     "defaultSize": { "width": 1100, "height": 760 },

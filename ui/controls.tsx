@@ -78,8 +78,8 @@ export function DownloadProgress(props: { title: string; received: number; total
     trackClass="h-1 rounded-sm overflow-hidden bg-muted" indicatorClass="h-full bg-primary" />;
 }
 
-export function Section(props: { title: string; children?: JSX.Element }) {
-  return <View class="gap-4"><Text class="text-foreground text-lg font-semibold" role="header">{props.title}</Text>{props.children}</View>;
+export function Section(props: { title: string; compact?: boolean; children?: JSX.Element }) {
+  return <View class={props.compact ? "gap-2" : "gap-4"}><Text class="text-foreground text-lg font-semibold" role="header">{props.title}</Text>{props.children}</View>;
 }
 export function ErrorMessage(props: { text: string }) {
   return <If when={props.text}><View selectable><Text class="text-destructive text-sm">{props.text}</Text></View></If>;

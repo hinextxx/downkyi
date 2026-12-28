@@ -20,7 +20,7 @@ jobs:
     if: github.ref == 'refs/heads/main'
     # Mount both DMGs read-only and verify their signatures and architectures.
     runs-on: macos-26
-    timeout-minutes: 15
+    timeout-minutes: 30
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
@@ -62,7 +62,7 @@ jobs:
             gh api "repos/$GH_REPO/actions/artifacts/$id/zip" > "$archive"
             echo "$digest  $archive" | shasum -a 256 --check
           done
-          python3 scripts/verify-release.py "$TAG" "${archives[@]}" > ffmpeg-source.txt
+          python3 scripts/verify-release.py --updates updates "$TAG" "${archives[@]}" > ffmpeg-source.txt
           echo "BUILD_RUN=$run_id" >> "$GITHUB_ENV"
 
       - name: Verify the corresponding FFmpeg sources
@@ -74,15 +74,36 @@ jobs:
           src="FFmpeg-${BASH_REMATCH[1]}.tar.gz"
           curl -fsSL --retry 3 --max-time 180 "$url" -o "$src"
           echo "$digest  $src" | shasum -a 512 --check
-          read -ra archives <<< "$ARCHIVES"
-          shasum -a 256 "${archives[@]}" "$src" > SHA256SUMS
           echo "FFMPEG_SOURCE=$src" >> "$GITHUB_ENV"
 
+      - name: Install pinned NSH and verify previous update archives
+        env:
+          NSH_VERSION: 0.11.0
+          NSH_SHA256: 0a226c02f5fed9f2259394f8aabd0ffb5bbdbdf226711ea4be429639ca91761c
+        run: |
+          grep -Fx "nsh-core = \"=$NSH_VERSION\"" Cargo.toml
+          test "$(uname -m)" = arm64
+          curl -fsSL --retry 3 --max-time 300 \
+            "https://github.com/longbridge/nsh/releases/download/v$NSH_VERSION/nsh-macos-arm64.tar.gz" -o "$RUNNER_TEMP/nsh.tar.gz"
+          echo "$NSH_SHA256  $RUNNER_TEMP/nsh.tar.gz" | shasum -a 256 --check
+          tar -xzf "$RUNNER_TEMP/nsh.tar.gz" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/nsh/bin" >> "$GITHUB_PATH"
+          python3 scripts/desktop-updates.py previous --updates updates --previous previous
+
+      - name: Build NSH deltas and sign the update feed
+        env:
+          NSH_UPDATE_SECRET: ${{ secrets.NSH_UPDATE_SECRET }}
+          GH_TOKEN: ''
+        run: python3 scripts/desktop-updates.py sign --updates updates --previous previous
+
       - name: Publish the verified assets
+        shell: bash
         run: |
           cp "docs/releases/$TAG.md" release.md
           echo >> release.md
           echo "[构建记录](https://github.com/$GH_REPO/actions/runs/$BUILD_RUN) · [源代码](https://github.com/$GH_REPO/tree/$GITHUB_SHA)" >> release.md
           read -ra archives <<< "$ARCHIVES"
+          assets=("${archives[@]}" "$FFMPEG_SOURCE" updates/*)
+          shasum -a 256 "${assets[@]}" | sed 's|  updates/|  |' > SHA256SUMS
           gh release create "$TAG" --target "$GITHUB_SHA" --title "DownKyi Native $TAG" \
-            --notes-file release.md "${archives[@]}" SHA256SUMS "$FFMPEG_SOURCE"
+            --notes-file release.md "${assets[@]}" SHA256SUMS

@@ -80,3 +80,19 @@ work_dir="$(./scripts/dev root)"
 1. 让 `nsh.json` 和 Cargo 清单中的应用版本保持一致，在 `docs/releases/v版本号.md` 中写好发布说明。界面有变化时，更新 README 的截图。
 2. 推送到 `main`，等待本次提交的 **Build desktop** 全部成功。
 3. 在 [Publish desktop](https://github.com/hinextxx/downkyi/actions/workflows/release.yml) 选择 `main`，点击 **Run workflow**，输入带 `v` 的新版本号。工作流只接受当前提交的成功推送构建，核对四个包的 SHA-256、应用版本和 FFmpeg 源码校验值后创建标签和 Release。
+
+## 应用更新与签名
+
+[客户端](../ui/updates.ts) 使用 [NSH 官方更新窗口](https://github.com/longbridge/nsh/blob/v0.11.0/website/modules/nsh-updater.md)。正式包从 `nsh.json` 的 `updater.github` 获取最新正式版的 `latest.json` 和 `latest.json.sig`，用内置公钥验证清单，再按平台和架构下载。开发模式不执行更新。v0.2.0 尚无清单，首个支持更新的正式版发布前，本地打包调试可能收到 HTTP 404。
+
+### 发布密钥
+
+原仓库使用 GitHub Actions 仓库 Secret `NSH_UPDATE_SECRET`。它只在发布工作流的签名步骤中传入。应用内只保存公钥。常规发版沿用原密钥，无需重新生成。请单独保管私钥备份，避免在日志、构建产物或仓库中留下私钥。密钥缺失或与应用公钥不匹配时，发布会停止。
+
+自行分发的分支应改用自己的仓库和密钥。在仓库以外运行 `nsh keygen update`，把 `update.pub` 的内容填入 `updater.publicKey`，把 `update.secret` 的内容存入分支仓库的 Actions Secret。更换已发布的密钥前，需要用旧密钥签发带新公钥的过渡版本。如果维护者遗失旧私钥，用户需手动安装可信版本。更新清单签名与 macOS Developer ID 签名、公证以及 Windows 代码签名相互独立。
+
+### 发布产物
+
+- [验证脚本](../scripts/verify-release.py) 从只读挂载的正式 DMG 归档最终签名的 `.app`。Windows ZIP 和 Linux tar.gz 复用通过启动检查的包，另存带版本号的副本供 NSH 使用。四个原下载地址保留，所有更新包均包含 FFmpeg 和 ffprobe。
+- [更新脚本](../scripts/desktop-updates.py) 校验上一正式版的四个归档，再运行 `nsh update-manifest --previous`。v0.3.0 首次提供完整更新包，此后从上一正式版生成四份差分补丁。清单中的链接固定到具体版本，生成后再检查平台、文件大小和 SHA-256。更新 NSH 时同步修改构建与发布两个工作流的版本和 CLI 校验值。
+- 保留上一版带版本号的完整归档。缺少基准归档时停止发布，避免悄悄漏发差分包。客户端跨版本更新、安装文件有变化或补丁校验失败时，由 NSH 自动回退到完整更新包。
