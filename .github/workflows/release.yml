@@ -7,6 +7,13 @@ on:
         description: 'Version from nsh.json, prefixed with v (e.g. v0.1.0)'
         required: true
         type: string
+      runner:
+        description: 'Mac for validating DMGs and signing the update manifest'
+        type: choice
+        default: macos-26
+        options:
+          - macos-26
+          - macos-26-intel
 
 permissions:
   actions: read
@@ -19,7 +26,7 @@ jobs:
   publish:
     if: github.ref == 'refs/heads/main'
     # Mount both DMGs read-only and verify their signatures and architectures.
-    runs-on: macos-26
+    runs-on: ${{ inputs.runner == 'macos-26-intel' && 'macos-26-intel' || 'macos-26' }}
     timeout-minutes: 30
     env:
       GH_TOKEN: ${{ github.token }}
@@ -32,6 +39,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
 
       - name: Check version and release notes
         run: |
@@ -44,15 +52,21 @@ jobs:
             exit 1
           fi
 
-      - name: Retrieve the successful main build for this commit
+      - name: Retrieve the matching successful main build
         shell: bash
         run: |
-          run_id=$(gh run list --workflow build.yml --branch main --event push \
-            --commit "$GITHUB_SHA" --status success --limit 1 --json databaseId --jq '.[0].databaseId')
-          if [[ ! "$run_id" =~ ^[0-9]+$ ]]; then
+          build=$(gh run list --workflow build.yml --branch main --event push \
+            --status success --limit 1 --json databaseId,headSha --jq '.[0]')
+          run_id=$(jq -er .databaseId <<< "$build")
+          build_sha=$(jq -er .headSha <<< "$build")
+          # Changes to this publisher alone can reuse the exact tested artifacts.
+          # The release tag must always point at the commit that produced them.
+          if ! git merge-base --is-ancestor "$build_sha" "$GITHUB_SHA" ||
+             ! git diff --quiet "$build_sha" "$GITHUB_SHA" -- . ':(exclude).github/workflows/release.yml'; then
             echo "::error::Wait for Build desktop to succeed on $GITHUB_SHA before publishing"
             exit 1
           fi
+          echo "BUILD_SHA=$build_sha" >> "$GITHUB_ENV"
           read -ra archives <<< "$ARCHIVES"
           gh api "repos/$GH_REPO/actions/runs/$run_id/artifacts" > artifacts.json
           for archive in "${archives[@]}"; do
@@ -79,12 +93,16 @@ jobs:
       - name: Install pinned NSH and verify previous update archives
         env:
           NSH_VERSION: 0.11.0
-          NSH_SHA256: 0a226c02f5fed9f2259394f8aabd0ffb5bbdbdf226711ea4be429639ca91761c
         run: |
           grep -Fx "nsh-core = \"=$NSH_VERSION\"" Cargo.toml
-          test "$(uname -m)" = arm64
+          arch=$(uname -m)
+          case "$arch" in
+            arm64) NSH_SHA256=0a226c02f5fed9f2259394f8aabd0ffb5bbdbdf226711ea4be429639ca91761c ;;
+            x86_64) NSH_SHA256=dea350654299c81bfbaf2bfbad4a9bbc870e565da49b327f8e489cd38c0370b2 ;;
+            *) exit 1 ;;
+          esac
           curl -fsSL --retry 3 --max-time 300 \
-            "https://github.com/longbridge/nsh/releases/download/v$NSH_VERSION/nsh-macos-arm64.tar.gz" -o "$RUNNER_TEMP/nsh.tar.gz"
+            "https://github.com/longbridge/nsh/releases/download/v$NSH_VERSION/nsh-macos-$arch.tar.gz" -o "$RUNNER_TEMP/nsh.tar.gz"
           echo "$NSH_SHA256  $RUNNER_TEMP/nsh.tar.gz" | shasum -a 256 --check
           tar -xzf "$RUNNER_TEMP/nsh.tar.gz" -C "$RUNNER_TEMP"
           echo "$RUNNER_TEMP/nsh/bin" >> "$GITHUB_PATH"
@@ -101,9 +119,9 @@ jobs:
         run: |
           cp "docs/releases/$TAG.md" release.md
           echo >> release.md
-          echo "[构建记录](https://github.com/$GH_REPO/actions/runs/$BUILD_RUN) · [源代码](https://github.com/$GH_REPO/tree/$GITHUB_SHA)" >> release.md
+          echo "[构建记录](https://github.com/$GH_REPO/actions/runs/$BUILD_RUN) · [源代码](https://github.com/$GH_REPO/tree/$BUILD_SHA)" >> release.md
           read -ra archives <<< "$ARCHIVES"
           assets=("${archives[@]}" "$FFMPEG_SOURCE" updates/*)
           shasum -a 256 "${assets[@]}" | sed 's|  updates/|  |' > SHA256SUMS
-          gh release create "$TAG" --target "$GITHUB_SHA" --title "DownKyi Native $TAG" \
+          gh release create "$TAG" --target "$BUILD_SHA" --title "DownKyi Native $TAG" \
             --notes-file release.md "${assets[@]}" SHA256SUMS
