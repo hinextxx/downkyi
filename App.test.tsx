@@ -1,7 +1,7 @@
 import { expect, open, test } from "nsh/test";
 
 test("opens the persisted task workspace and handles invalid content", async () => {
-  const app = await open("./App.tsx", { platform: "macos", width: 1100, height: 760 });
+  const app = await open("./App.tsx", { platform: "macos", locale: "zh-CN", width: 1100, height: 760 });
   await app.waitFor("暂无下载任务");
   await app.press("新建下载");
   await app.type("id:content-address", "not-a-bilibili-link");
@@ -19,7 +19,7 @@ test("opens the persisted task workspace and handles invalid content", async () 
 
 test("remembers a fixed appearance and resumes following system changes", async () => {
   const entry = "./App.tsx";
-  const app = await open(entry, { platform: "macos", colorScheme: "light" });
+  const app = await open(entry, { platform: "macos", locale: "zh-CN", colorScheme: "light" });
   await app.waitFor("暂无下载任务");
   await app.press("设置");
   const foreground = () => app.spanStyle("id:sidebar >> text:DownKyi").color;
@@ -40,7 +40,7 @@ test("remembers a fixed appearance and resumes following system changes", async 
   expect(foreground()).toBe(dark);
   app.dispose();
 
-  const reopened = await open(entry, { platform: "macos", colorScheme: "light" });
+  const reopened = await open(entry, { platform: "macos", locale: "zh-CN", colorScheme: "light" });
   await reopened.waitFor("暂无下载任务");
   expect(reopened.spanStyle("id:sidebar >> text:DownKyi").color).toBe(dark);
   await reopened.press("设置");
@@ -49,7 +49,7 @@ test("remembers a fixed appearance and resumes following system changes", async 
 }, 20000);
 
 test("navigates the sidebar as one keyboard group with arrows, Home and End", async () => {
-  const app = await open("./App.tsx", { platform: "macos", width: 840, height: 600, colorScheme: "dark", reducedMotion: true });
+  const app = await open("./App.tsx", { platform: "macos", locale: "zh-CN", width: 840, height: 600, colorScheme: "dark", reducedMotion: true });
   await app.waitFor("暂无下载任务");
   expect(app.count("role:tablist")).toBe(1);
   await app.keyboard.press("tab");
@@ -73,7 +73,7 @@ test("navigates the sidebar as one keyboard group with arrows, Home and End", as
 });
 
 test("shows a manual update entry and explains why the development host cannot update", async () => {
-  const app = await open("./App.tsx", { platform: "macos", width: 1100, height: 760 });
+  const app = await open("./App.tsx", { platform: "macos", locale: "zh-CN", width: 1100, height: 760 });
   await app.waitFor("暂无下载任务");
   await app.press("设置");
   await app.waitFor("关于 DownKyi");
@@ -85,7 +85,7 @@ test("shows a manual update entry and explains why the development host cannot u
 
 test("validates concurrency and persists download and startup update settings", async () => {
   const openSettings = async () => {
-    const app = await open("./App.tsx", { platform: "macos", width: 840, height: 600 });
+    const app = await open("./App.tsx", { platform: "macos", locale: "zh-CN", width: 840, height: 600 });
     await app.waitFor("暂无下载任务");
     await app.press("设置");
     await app.waitFor("下载设置");
@@ -122,3 +122,39 @@ test("validates concurrency and persists download and startup update settings", 
   await reopened.press("保存设置");
   await reopened.waitFor("已保存");
 }, 20000);
+
+test("switches languages without losing edits, persists the preference, and returns to system", async () => {
+  const app = await open("./App.tsx", { platform: "macos", locale: "en-US", width: 840, height: 600 });
+  await app.waitFor("No downloads yet");
+  await app.press("New download");
+  await app.type("id:content-address", "not-a-bilibili-link");
+  await app.press("Get details");
+  await app.waitFor("Enter a BV or av ID, or a video, series or course link.");
+  await app.press("Settings");
+  const field = "label:Concurrent downloads (1–16, restart to apply)";
+  await app.clear(field);
+  await app.type(field, "7");
+  await app.press("id:language");
+  await app.press("日本語");
+  await app.waitFor("ダウンロード設定");
+  expect(app.value("label:同時ダウンロード数（1〜16、再起動後に反映）")).toBe("7");
+  await app.press("新規ダウンロード");
+  expect(app.value("id:content-address")).toBe("not-a-bilibili-link");
+  await app.waitFor("BV・av 番号、動画、アニメ・ドラマ、または講座のリンクを入力してください。");
+  await app.press("Bilibili アカウント");
+  await app.waitFor("未ログイン");
+  app.dispose();
+
+  const reopened = await open("./App.tsx", { platform: "macos", locale: "zh-CN", colorScheme: "dark" });
+  await reopened.waitFor("ダウンロードはまだありません");
+  await reopened.press("設定");
+  await reopened.press("id:language");
+  await reopened.press("English");
+  await reopened.waitFor("Download settings");
+  expect(reopened.value(field)).toBe("3");
+  await reopened.press("id:language");
+  await reopened.press("System");
+  await reopened.waitFor("下载设置");
+  await reopened.setLocaleSettings({ languages: ["ja-JP", "zh-CN"] });
+  await reopened.waitFor("ダウンロード設定");
+}, 30000);

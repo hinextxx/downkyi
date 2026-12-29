@@ -1,3 +1,5 @@
+import { coreText } from "./messages";
+import { t } from "nsh/i18n";
 import { createMotion, signal, Text, View, type JSX } from "nsh";
 import { Button, Checkbox, Input, Progress, Radio, RadioGroup, Select, Tab, Tabs } from "nsh/base";
 import { controlFeedback, menuEnter } from "./motion";
@@ -6,7 +8,7 @@ const control = "rounded-(--radius) px-3 py-2 focus-visible:ring-2 focus-visible
 
 export function Action(props: { label: string; onPress: () => void; disabled?: boolean; primary?: boolean; danger?: boolean; testID?: string; size?: "default" | "small"; accessibilityLabel?: string }) {
   return <Button testID={props.testID} accessibilityLabel={props.accessibilityLabel} disabled={props.disabled} onPress={props.onPress}
-    class={`rounded-(--radius) focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 ${controlFeedback} ${props.size === "small" ? "px-2 py-1" : "px-3 py-2"} ${props.primary ? "bg-primary active:bg-primary/90" : "border border-border hover:bg-accent active:bg-muted"}`}>
+    class={`rounded-(--radius) focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 ${controlFeedback} ${props.size === "small" ? "px-2 py-1 items-center justify-center" : "px-3 py-2"} ${props.primary ? "bg-primary active:bg-primary/90" : "border border-border hover:bg-accent active:bg-muted"}`}>
     <Text class={`${props.size === "small" ? "text-xs" : "text-sm"} ${props.primary ? "text-primary-foreground" : props.danger ? "text-destructive" : "text-foreground"}`}>{props.label}</Text>
   </Button>;
 }
@@ -26,13 +28,13 @@ export function Check(props: { label: string; checked: boolean; onChange: (check
     class="flex-row items-center gap-2 py-1 focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
     indicatorClass="size-4 rounded-sm border border-input items-center justify-center checked:bg-primary checked:border-primary"
     indicator={<Text class="text-primary-foreground text-xs">{props.checked ? "✓" : ""}</Text>}>
-    <Text class={`text-foreground text-sm ${props.lines ? "flex-1 min-w-0" : ""}`} style={{ numberOfLines: props.lines }}>{props.label}</Text>
+    <Text class={`text-foreground text-sm ${props.lines ? "flex-1 min-w-0" : "shrink"}`} style={{ numberOfLines: props.lines }}>{props.label}</Text>
   </Checkbox>;
 }
 
 export function Choice(props: { label: string; value: string; items: { value: string; title: string }[]; onChange: (value: string) => void; disabled?: boolean; placeholder?: string; testID?: string }) {
   const open = signal(false), popup = createMotion();
-  const title = () => props.items.find((item) => item.value === props.value)?.title ?? props.placeholder ?? "选择…";
+  const title = () => props.items.find((item) => item.value === props.value)?.title ?? props.placeholder ?? t("common.choose");
   return <Select accessibilityLabel={props.label} placeholder={props.placeholder} value={props.value} items={props.items} disabled={props.disabled}
     onChange={({ value }) => { if (value !== null) props.onChange(value); }}
     onOpenChange={({ open: next }) => {
@@ -74,7 +76,7 @@ export function NavItem(props: { label: string; selected: boolean; onPress: () =
 
 export function DownloadProgress(props: { title: string; received: number; total: number }) {
   return <Progress value={props.total > 0 ? props.received / props.total * 100 : 0}
-    accessibilityLabel={`当前媒体下载进度：${props.title}`}
+    accessibilityLabel={t("task.progress", { title: props.title })}
     trackClass="h-1 rounded-sm overflow-hidden bg-muted" indicatorClass="h-full bg-primary" />;
 }
 
@@ -82,5 +84,5 @@ export function Section(props: { title: string; compact?: boolean; children?: JS
   return <View class={props.compact ? "gap-2" : "gap-4"}><Text class="text-foreground text-lg font-semibold" role="header">{props.title}</Text>{props.children}</View>;
 }
 export function ErrorMessage(props: { text: string }) {
-  return <If when={props.text}><View selectable><Text class="text-destructive text-sm">{props.text}</Text></View></If>;
+  return <If when={props.text}><View selectable><Text class="text-destructive text-sm">{coreText(props.text)}</Text></View></If>;
 }

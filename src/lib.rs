@@ -421,6 +421,16 @@ impl Backend {
         let e = handle(&this)?;
         work(async move { e.set_appearance(&mode).await }).await
     }
+    /// Reads the language preference, defaulting to the system languages.
+    pub async fn language(this: Instance<Self>) -> Result<String, String> {
+        let e = handle(&this)?;
+        work(async move { e.language().await }).await
+    }
+    /// Persists a language change independently of the download settings form.
+    pub async fn set_language(this: Instance<Self>, language: String) -> Result<(), String> {
+        let e = handle(&this)?;
+        work(async move { e.set_language(&language).await }).await
+    }
     /// Verifies a pasted Cookie before replacing saved credentials.
     pub async fn login(this: Instance<Self>, cookie: String) -> Result<(), String> {
         let e = handle(&this)?;

@@ -566,14 +566,27 @@ impl Engine {
         *self.settings.write().await = settings;
         Ok(())
     }
-    pub async fn appearance(&self) -> Result<String> {
+    async fn preference(&self, key: &str) -> Result<String> {
         Ok(self
             .store
             .lock()
             .await
-            .get("appearance")
+            .get(key)
             .await?
             .unwrap_or_else(|| "system".into()))
+    }
+    pub async fn appearance(&self) -> Result<String> {
+        self.preference("appearance").await
+    }
+    pub async fn language(&self) -> Result<String> {
+        self.preference("language").await
+    }
+    pub async fn set_language(&self, language: &str) -> Result<()> {
+        let _operation = self.operation().await?;
+        if !matches!(language, "system" | "zh" | "en" | "ja") {
+            return Err(Error::Invalid("不支持的语言".into()));
+        }
+        self.store.lock().await.set("language", &language).await
     }
     pub async fn set_appearance(&self, mode: &str) -> Result<()> {
         let _operation = self.operation().await?;
@@ -1020,6 +1033,7 @@ impl Engine {
             out.files.extend(piece.files);
         }
         let index = dir.join("index.html");
+        story["language"] = serde_json::json!(self.language().await?);
         let html = interactive::html(&story)?;
         if !artifacts::valid(&index).await? || fs::read(&index).await? != html.as_bytes() {
             artifacts::write(&index, html).await?;

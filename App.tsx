@@ -1,4 +1,5 @@
-import { cleanup, keymap, mount, signal, Text, View } from "nsh";
+import { t } from "nsh/i18n";
+import { cleanup, effect, keymap, mount, signal, Text, View } from "nsh";
 import { Application, Menu, currentWindow, isAvailable } from "nsh/desktop";
 import { Action, ErrorMessage, Navigation, NavItem } from "./ui/controls";
 import { backend, error, ready, refresh, snapshot } from "./ui/state";
@@ -6,7 +7,7 @@ import { NewDownload } from "./ui/new-download";
 import { TasksPage } from "./ui/tasks";
 import { SettingsPage } from "./ui/settings";
 import { AccountPage } from "./ui/account";
-import { flushAppearance, restoreAppearance } from "./ui/appearance";
+import { flushPreferences, restorePreferences } from "./ui/preferences";
 import { downloadsBusy, requestUpdate, watchUpdates } from "./ui/updates";
 
 function App() {
@@ -16,7 +17,7 @@ function App() {
     try {
       const initial = await backend.initialize();
       if (disposed) return;
-      await restoreAppearance();
+      await restorePreferences();
       if (!disposed) { snapshot.set(initial); ready.set(true); }
     }
     catch (cause) { if (!disposed) error.set(String(cause)); }
@@ -25,7 +26,7 @@ function App() {
   function shutdown() {
     quitting = true;
     // Also start checkpointing on a restart initiated by the NSH update window.
-    return stopping ??= flushAppearance().then(async () => {
+    return stopping ??= flushPreferences().then(async () => {
       if (ready()) await backend.shutdown();
     });
   }
@@ -51,30 +52,30 @@ function App() {
     const window = currentWindow();
     window.set({ closeOnPress: false, minSize: { width: 840, height: 600 } });
     window.on("closePress", () => { void quit(); });
-    Menu.setApplicationMenu([
+    effect(() => Menu.setApplicationMenu([
       { label: "DownKyi", submenu: [
-        { label: "检查更新…", onSelect: () => { void requestUpdate(); } },
-        { label: "设置…", shortcut: "mod+,", onSelect: () => page.set("settings") },
-        { type: "separator" }, { label: "退出 DownKyi", shortcut: "mod+q", onSelect: () => { void quit(); } },
+        { label: t("update.check"), onSelect: () => { void requestUpdate(); } },
+        { label: t("menu.settings"), shortcut: "mod+,", onSelect: () => page.set("settings") },
+        { type: "separator" }, { label: t("menu.quit"), shortcut: "mod+q", onSelect: () => { void quit(); } },
       ] },
-      { label: "文件", submenu: [{ label: "新建下载…", shortcut: "mod+n", onSelect: () => page.set("new") }] },
-      { label: "编辑", submenu: [{ role: "undo" }, { role: "redo" }, { type: "separator" }, { role: "cut" }, { role: "copy" }, { role: "paste" }, { role: "selectAll" }] },
-    ]);
+      { label: t("menu.file"), submenu: [{ label: t("menu.new"), shortcut: "mod+n", onSelect: () => page.set("new") }] },
+      { label: t("menu.edit"), submenu: [{ role: "undo", label: t("menu.undo") }, { role: "redo", label: t("menu.redo") }, { type: "separator" }, { role: "cut", label: t("menu.cut") }, { role: "copy", label: t("menu.copy") }, { role: "paste", label: t("menu.paste") }, { role: "selectAll", label: t("menu.selectAll") }] },
+    ]));
   }
   return <View class="flex-1 flex-row bg-background">
     <View testID="sidebar" class="w-48 border-r border-border p-4 gap-2 bg-sidebar">
       <Text class="text-sidebar-foreground font-semibold text-lg px-3 py-3">DownKyi</Text>
       <Navigation>
-        <NavItem label="下载任务" selected={page() === "tasks"} onPress={() => page.set("tasks")} />
-        <NavItem label="新建下载" selected={page() === "new"} onPress={() => page.set("new")} />
+        <NavItem label={t("nav.tasks")} selected={page() === "tasks"} onPress={() => page.set("tasks")} />
+        <NavItem label={t("nav.new")} selected={page() === "new"} onPress={() => page.set("new")} />
         <View class="flex-1" />
-        <NavItem label="Bilibili 账号" selected={page() === "account"} onPress={() => page.set("account")} />
-        <NavItem label="设置" selected={page() === "settings"} onPress={() => page.set("settings")} />
+        <NavItem label={t("nav.account")} selected={page() === "account"} onPress={() => page.set("account")} />
+        <NavItem label={t("nav.settings")} selected={page() === "settings"} onPress={() => page.set("settings")} />
       </Navigation>
     </View>
     <View class="flex-1 min-w-0 min-h-0 p-6 gap-4">
       <ErrorMessage text={error()} />
-      <If when={ready()} else={<View class="gap-3"><Text class="text-muted-foreground">正在恢复下载记录…</Text><If when={error()}><Action label="重试初始化" onPress={() => { void initialize(); }} /></If></View>}>
+      <If when={ready()} else={<View class="gap-3"><Text class="text-muted-foreground">{t("app.restoring")}</Text><If when={error()}><Action label={t("app.retry")} onPress={() => { void initialize(); }} /></If></View>}>
         <If when={page() === "tasks"}><TasksPage /></If>
         <If when={page() === "new"}><NewDownload /></If>
         <If when={page() === "settings"}><SettingsPage /></If>

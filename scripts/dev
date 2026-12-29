@@ -38,6 +38,19 @@ mkdir -p "$CARGO_HOME" "$CARGO_TARGET_DIR" "$NSH_CACHE" "$TMPDIR" \
   "$DOWNKYI_DATA_DIR" "$DOWNKYI_OUTPUT_DIR" "$work_dir/debug/logs"
 
 cd "$repo_dir"
+# A developer upgrading the CLI also upgrades the matching project and CI pins.
+# CI itself always uses the committed versions and never edits the checkout.
+case "${1:-check}" in
+  check|build|test|run|package)
+    if [[ -z "${CI:-}" ]]; then
+      read -r _ installed_nsh _ <<< "$(nsh --version)"
+      if ! grep -Fqx "nsh-core = \"=$installed_nsh\"" Cargo.toml; then
+        python3 scripts/sync-nsh.py "$installed_nsh"
+      fi
+    fi
+    ;;
+esac
+
 link_nsh_workspace() {
   local link="$1" destination="$2"
   if [[ -L "$link" ]]; then

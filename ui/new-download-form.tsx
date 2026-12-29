@@ -1,3 +1,5 @@
+import { t } from "nsh/i18n";
+import { coreText, qualityChanged } from "./messages";
 import { Text, View, signal } from "nsh";
 import type { ContentView, PreparedView, Selection } from "downkyi/native";
 import { Action, Check, ErrorMessage, Field, Section } from "./controls";
@@ -25,7 +27,7 @@ function fallback(options: PreparedView["qualities"], requested: number) {
 export function createDownloadDraft() {
   return {
     address: signal(""), content: signal<ContentView | null>(null), rows: signal<EpisodePlan[]>([]), selected: signal(new Set<string>()),
-    stage: signal<"idle" | "resolving" | "enqueueing">("idle"), notice: signal(""), failure: signal(""),
+    stage: signal<"idle" | "resolving" | "enqueueing">("idle"), added: signal<number | null>(null), failure: signal(""),
     video: signal(true), audio: signal(true), cover: signal(false), subtitle: signal(false), danmaku: signal(false),
     preparing: signal(0), pending: signal<Pending[]>([]), queue: Promise.resolve(),
     generation: 0, session: null as Availability | null, active: 0,
@@ -43,14 +45,14 @@ function dispatch(draft: DownloadDraft, api: DownloadApi, items: Pending[], useB
     for (const item of items) {
       try {
         const best = useBest ? fallback((await api.prepare(item.id, item.request)).qualities, item.quality) : null;
-        if (useBest && !best) throw new Error("没有可下载视频");
+        if (useBest && !best) throw new Error("new.noVideo");
         await api.enqueue(item.id, item.request, best?.id ?? item.quality, best?.codec ?? item.codec);
         added.add(item.id);
       } catch (cause) {
         const reason = errorText(cause);
-        const changed = reason.includes("所选画质") && reason.includes("不可用");
+        const changed = qualityChanged(reason);
         draft.pending.update((old) => [...old, { ...item, reason, changed }]);
-        failed.push(item.title + "：" + reason);
+        failed.push(t("common.titleDetail", { title: item.title, detail: coreText(reason) }));
       } finally {
         draft.preparing.update((n) => n - 1);
       }
@@ -73,21 +75,21 @@ export function PendingDownloads(props: { draft: DownloadDraft; api: DownloadApi
     void dispatch(draft, props.api, items, items[0].changed, props.refresh).then(({ added, failed }) => {
       if (draft.generation !== token) return;
       draft.selected.update((old) => new Set([...old].filter((id) => !added.has(id))));
-      draft.notice.set("已加入 " + added.size + " 个任务");
+      draft.added.set(added.size);
       draft.failure.set(failed.join("\n"));
     });
   }
   return <If when={draft.preparing() || first()}>
     <View class="border border-border rounded-(--radius) gap-2 p-3">
-      <If when={draft.preparing() > 0}><Text class="text-muted-foreground text-xs">正在后台加入 {draft.preparing()} 项任务</Text></If>
+      <If when={draft.preparing() > 0}><Text class="text-muted-foreground text-xs">{t("new.background", { count: draft.preparing() })}</Text></If>
       <If when={first()}>{(item) => <>
-        <Text class="text-foreground text-sm" style={{ numberOfLines: 2 }}>待确认 ({draft.pending().length}) · {item().title} · {item().reason}</Text>
-        <View class="flex-row gap-2 items-center">
-          <Action label={item().changed ? "使用最高可用画质" : "重试加入"} size="small" onPress={() => retry(false)} />
+        <Text class="text-foreground text-sm" style={{ numberOfLines: 2 }}>{t("new.pending", { count: draft.pending().length, title: item().title, reason: coreText(item().reason) })}</Text>
+        <View class="flex-row flex-wrap gap-2 items-center">
+          <Action label={item().changed ? t("new.useBest") : t("new.retry")} size="small" onPress={() => retry(false)} />
           <If when={same().length > 1}>
-            <Action label={(item().changed ? "全部使用最高画质" : "全部重试加入") + " (" + same().length + ")"} size="small" onPress={() => retry(true)} />
+            <Action label={(item().changed ? t("new.bestAll") : t("new.retryAll")) + " (" + same().length + ")"} size="small" onPress={() => retry(true)} />
           </If>
-          <Action label="跳过" size="small" onPress={() => draft.pending.update((old) => old.slice(1))} />
+          <Action label={t("new.skip")} size="small" onPress={() => draft.pending.update((old) => old.slice(1))} />
         </View>
       </>}</If>
     </View>
@@ -114,7 +116,7 @@ export function NewDownloadForm(props: { api: DownloadApi; draft?: DownloadDraft
       const chosen = prepared.qualities.find((q) => q.id === row.quality && q.codec === row.codec) ?? fallback(prepared.qualities, row.quality);
       const ready = !hasMedia() || session.cache.has(row.id);
       const error = !hasMedia() ? "" : session.failures.get(row.id)
-        ?? (ready && draft.video() && !prepared.qualities.length ? "没有可下载视频" : ready && draft.audio() && !prepared.audioAvailable ? "没有可下载音频" : "");
+        ?? (ready && draft.video() && !prepared.qualities.length ? "new.noVideo" : ready && draft.audio() && !prepared.audioAvailable ? "new.noAudio" : "");
       const quality = chosen?.id ?? (ready && draft.video() ? 0 : row.quality);
       const codec = chosen?.codec ?? (quality ? row.codec : 0);
       return row.prepared === prepared && row.ready === ready && row.error === error && row.quality === quality && row.codec === codec
@@ -143,7 +145,7 @@ export function NewDownloadForm(props: { api: DownloadApi; draft?: DownloadDraft
       pump();
     }
   }
-  function clearFeedback() { draft.failure.set(""); draft.notice.set(""); }
+  function clearFeedback() { draft.failure.set(""); draft.added.set(null); }
   function changeAddress(value: string) {
     draft.address.set(value); draft.generation += 1; draft.session = null;
     draft.content.set(null); draft.rows.set([]); draft.selected.set(new Set()); draft.stage.set("idle"); clearFeedback();
@@ -151,13 +153,13 @@ export function NewDownloadForm(props: { api: DownloadApi; draft?: DownloadDraft
   async function resolve() {
     if (draft.stage() !== "idle") return;
     const input = draft.address().trim();
-    if (!input) { draft.failure.set("请输入内容链接或 BV / av 号"); return; }
+    if (!input) { draft.failure.set("new.missing"); return; }
     const token = ++draft.generation;
     draft.stage.set("resolving"); clearFeedback();
     try {
       const content = await props.api.resolve(input);
       if (token !== draft.generation) return;
-      if (!content.pages.length) throw new Error("没有可下载分集");
+      if (!content.pages.length) throw new Error("new.noEpisodes");
       // Rust issues fresh handles on every resolve. Match the old choices by CID.
       const old = draft.content();
       const byId = new Map(draft.rows().map((row) => [row.id, row]));
@@ -204,7 +206,7 @@ export function NewDownloadForm(props: { api: DownloadApi; draft?: DownloadDraft
       const { added, failed } = await dispatch(draft, props.api, items, false, props.onEnqueued);
       if (draft.generation !== token) return;
       draft.selected.update((old) => new Set([...old].filter((id) => !added.has(id))));
-      draft.notice.set("已加入 " + added.size + " 个任务");
+      draft.added.set(added.size);
       draft.failure.set(failed.join("\n"));
     } finally {
       if (draft.generation === token) { draft.stage.set("idle"); pump(); }
@@ -212,35 +214,35 @@ export function NewDownloadForm(props: { api: DownloadApi; draft?: DownloadDraft
   }
 
   return <View class="flex-1 min-h-0 gap-3">
-    <Section title="新建下载">
+    <Section title={t("nav.new")}>
       <View class="flex-row items-end gap-3">
-        <View class="flex-1"><Field label="内容地址" value={draft.address()} onChange={changeAddress}
-          placeholder="粘贴 Bilibili 链接、BV 或 av 号" onSubmit={() => { void resolve(); }} testID="content-address" /></View>
-        <Action label={draft.stage() === "resolving" ? "正在解析…" : "解析内容"} disabled={draft.stage() !== "idle"} onPress={() => { void resolve(); }} />
+        <View class="flex-1"><Field label={t("new.address")} value={draft.address()} onChange={changeAddress}
+          placeholder={t("new.paste")} onSubmit={() => { void resolve(); }} testID="content-address" /></View>
+        <Action label={draft.stage() === "resolving" ? t("new.resolving") : t("new.resolve")} disabled={draft.stage() !== "idle"} onPress={() => { void resolve(); }} />
       </View>
     </Section>
-    <If when={draft.preparing() > 0}><Text class="text-muted-foreground text-xs">后台正在加入任务，可继续粘贴新地址。待确认项见下载任务。</Text></If>
-    <ErrorMessage text={draft.failure() || (draft.content() && !hasOutput() ? "至少选择一种下载内容" : "")} />
-    <If when={draft.notice()}><Text class="text-muted-foreground text-sm">{draft.notice()}</Text></If>
+    <If when={draft.preparing() > 0}><Text class="text-muted-foreground text-xs">{t("new.addingHint")}</Text></If>
+    <ErrorMessage text={draft.failure() || (draft.content() && !hasOutput() ? t("new.chooseOutput") : "")} />
+    <If when={draft.added() !== null}><Text class="text-muted-foreground text-sm">{t("new.added", { count: draft.added() ?? 0 })}</Text></If>
     <If when={draft.content()}>{(content) => <>
       <Text class="text-foreground font-semibold">{content().title}</Text>
-      <If when={content().interactive}><Text class="text-muted-foreground text-sm">互动视频会下载所有剧情分支，完成后打开文件夹中的 index.html 播放。</Text></If>
+      <If when={content().interactive}><Text class="text-muted-foreground text-sm">{t("new.interactive")}</Text></If>
       <View class="flex-row gap-4 flex-wrap">
-        <Check label="视频" checked={draft.video()} disabled={content().interactive || draft.stage() !== "idle"} onChange={(value) => output("video", value)} />
-        <Check label="音频" checked={draft.audio()} disabled={draft.stage() !== "idle"} onChange={(value) => output("audio", value)} />
-        <Check label="封面" checked={draft.cover()} disabled={draft.stage() !== "idle"} onChange={(value) => output("cover", value)} />
-        <Check label="弹幕 XML / ASS" checked={draft.danmaku()} disabled={draft.stage() !== "idle"} onChange={(value) => output("danmaku", value)} />
-        <Check label="字幕（含可用 AI 字幕）" checked={draft.subtitle()} disabled={draft.stage() !== "idle"} onChange={(value) => output("subtitle", value)} />
+        <Check label={t("new.video")} checked={draft.video()} disabled={content().interactive || draft.stage() !== "idle"} onChange={(value) => output("video", value)} />
+        <Check label={t("new.audio")} checked={draft.audio()} disabled={draft.stage() !== "idle"} onChange={(value) => output("audio", value)} />
+        <Check label={t("new.cover")} checked={draft.cover()} disabled={draft.stage() !== "idle"} onChange={(value) => output("cover", value)} />
+        <Check label={t("new.comments")} checked={draft.danmaku()} disabled={draft.stage() !== "idle"} onChange={(value) => output("danmaku", value)} />
+        <Check label={t("new.subtitles")} checked={draft.subtitle()} disabled={draft.stage() !== "idle"} onChange={(value) => output("subtitle", value)} />
       </View>
-      <View class="flex-row gap-3 items-center">
-        <Check label="全选分集" checked={draft.selected().size === draft.rows().length} disabled={draft.stage() !== "idle"}
+      <View class="flex-row flex-wrap gap-3 items-center">
+        <Check label={t("new.selectAll")} checked={draft.selected().size === draft.rows().length} disabled={draft.stage() !== "idle"}
           onChange={(checked) => { draft.selected.set(checked ? new Set(draft.rows().map((row) => row.id)) : new Set()); clearFeedback(); pump(); }} />
-        <Text class="text-muted-foreground text-sm">已选 {draft.selected().size} 项</Text>
-        <If when={pending() > 0}><Text class="text-muted-foreground text-xs">正在加载媒体选项（{draft.selected().size - pending()} / {draft.selected().size}）</Text></If>
+        <Text class="text-muted-foreground text-sm">{t("new.selected", { count: draft.selected().size })}</Text>
+        <If when={pending() > 0}><Text class="text-muted-foreground text-xs">{t("new.loading", { done: draft.selected().size - pending(), total: draft.selected().size })}</Text></If>
       </View>
       <EpisodeSettings plans={draft.rows()} totalEpisodes={content().pages.length} selected={draft.selected()} video={draft.video()} disabled={draft.stage() !== "idle"}
         onToggle={toggle} onRetry={retry} onChange={(rows) => draft.rows.set(rows)} />
-      <View class="flex-row gap-3"><Action label={draft.stage() === "enqueueing" ? "正在加入…" : `加入 ${draft.selected().size} 个下载任务`} primary disabled={downloadDisabled()} onPress={() => { void enqueue(); }} /></View>
+      <View class="flex-row gap-3"><Action label={draft.stage() === "enqueueing" ? t("new.adding") : t("new.enqueue", { count: draft.selected().size })} primary disabled={downloadDisabled()} onPress={() => { void enqueue(); }} /></View>
     </>}</If>
   </View>;
 }

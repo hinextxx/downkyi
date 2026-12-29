@@ -1,3 +1,5 @@
+import { t } from "nsh/i18n";
+import { coreText } from "./messages";
 import { List, Text, View, computed, signal } from "nsh";
 import { AlertDialog } from "nsh/base";
 import type { BatchResultView, TaskView } from "downkyi/native";
@@ -5,9 +7,24 @@ import { Action, Check, Choice, DownloadProgress, ErrorMessage, Field, Section }
 import { bytes } from "./format";
 
 export type TaskCommand = "pause" | "start" | "retry";
-const phaseNames: Record<string, string> = { queued: "等待中", downloading: "下载中", pausing: "暂停中", paused: "已暂停", completed: "已完成", failed: "失败", canceled: "已取消" };
+function phaseName(phase: string) {
+  switch (phase) {
+    case "downloading": case "completed": case "canceled": case "queued":
+    case "paused": case "pausing": case "failed": return t(`task.${phase}` as const);
+    default: return phase;
+  }
+}
 const canPause = (task: TaskView) => task.phase === "queued" || task.phase === "downloading";
 const errorText = (cause: unknown) => String(cause).replace(/^Error: /, "");
+
+function progressText(task: TaskView) {
+  const status = coreText(task.status);
+  if (task.total <= 0) return status;
+  const percent = Math.min(100, Math.floor(task.received / task.total * 100));
+  // Keep both sizes and their units together when the progress line wraps.
+  const sizes = `${bytes(task.received)} / ${bytes(task.total)}`.replaceAll(" ", "\u00a0");
+  return `${status} · ${percent}% · ${sizes}`;
+}
 
 export function createQueueView() {
   return { query: signal(""), filter: signal("all"), collapsed: signal(new Set<string>()), oldestFirst: signal(false) };
@@ -28,6 +45,7 @@ export function TaskWorkspace(props: {
   onRemove: (id: string) => Promise<void>;
 }) {
   const { query, filter, collapsed, oldestFirst } = props.view ?? createQueueView();
+  const locale = () => t("app.locale");
   const pending = signal(new Set<string>()), bulkBusy = signal(false), marked = signal(new Set<string>());
   const failure = signal(""), notice = signal("");
   const tasks = computed(() => {
@@ -59,17 +77,17 @@ export function TaskWorkspace(props: {
     if (!scope.length || bulkBusy() || pending().size) return;
     bulkBusy.set(true); failure.set(""); notice.set("");
     try {
-      const result = await AlertDialog.show({ title: "移除选中的 " + scope.length + " 项任务？",
-        description: "已完成的文件会保留。未完成的任务会停止并清理临时文件。", actions: [
-          { id: "cancel", label: "取消", role: "cancel" }, { id: "remove", label: "移除", role: "destructive" },
+      const result = await AlertDialog.show({ title: t("task.removeMany", { count: scope.length }),
+        description: t("task.removeManyHint"), actions: [
+          { id: "cancel", label: t("common.cancel"), role: "cancel" }, { id: "remove", label: t("common.remove"), role: "destructive" },
         ] });
       if (result.action !== "remove") return;
       const failed: string[] = [], retained = new Set<string>();
       for (const row of scope) {
         try { await props.onRemove(row.id); }
-        catch (cause) { retained.add(row.id); failed.push(row.title + " · " + errorText(cause)); }
+        catch (cause) { retained.add(row.id); failed.push(row.title + " · " + coreText(errorText(cause))); }
       }
-      marked.set(retained); notice.set("已移除 " + (scope.length - failed.length) + " 项任务"); failure.set(failed.join("\n"));
+      marked.set(retained); notice.set(t("task.removed", { count: scope.length - failed.length })); failure.set(failed.join("\n"));
     } catch (cause) { failure.set(errorText(cause)); }
     finally { bulkBusy.set(false); }
   }
@@ -87,87 +105,87 @@ export function TaskWorkspace(props: {
     bulkBusy.set(true); failure.set(""); notice.set("");
     try {
       const result = await props.onBulk(command);
-      notice.set(`已${command === "pause" ? "请求暂停" : command === "start" ? "开始" : "重试"} ${result.changed} 项任务`);
-      failure.set(result.errors.join("\n"));
+      notice.set(t(command === "pause" ? "task.pauseRequested" : command === "start" ? "task.started" : "task.retried", { count: result.changed }));
+      failure.set(result.errors.map(coreText).join("\n"));
     } catch (cause) { failure.set(errorText(cause)); }
     finally { bulkBusy.set(false); }
   }
   async function remove(task: TaskView) {
     await run(task.id, async () => {
-      const result = await AlertDialog.show({ title: `移除“${task.title}”？`,
-        description: task.phase === "completed" ? "已下载文件会保留。" : "下载将停止，已产生的任务文件会被清理。",
-        actions: [{ id: "cancel", label: "取消", role: "cancel" }, { id: "remove", label: "移除", role: "destructive" }],
+      const result = await AlertDialog.show({ title: t("task.removeOne", { title: task.title }),
+        description: task.phase === "completed" ? t("task.keepFile") : t("task.removeFiles"),
+        actions: [{ id: "cancel", label: t("common.cancel"), role: "cancel" }, { id: "remove", label: t("common.remove"), role: "destructive" }],
       });
       if (result.action === "remove") await props.onRemove(task.id);
     });
   }
   async function showError(task: TaskView) {
-    await AlertDialog.show({ title: task.title, description: task.error || "下载失败，可使用重试继续。", actions: [{ id: "close", label: "关闭", role: "cancel" }] });
+    await AlertDialog.show({ title: task.title, description: coreText(task.error) || t("task.retryHint"), actions: [{ id: "close", label: t("common.close"), role: "cancel" }] });
   }
 
   return <View class="flex-1 min-h-0 gap-3">
-    <Section title="下载任务">
+    <Section title={t("nav.tasks")}>
       <View class="flex-row items-end gap-3">
-        <View class="flex-1"><Field label="搜索任务" value={query()} onChange={(value) => { query.set(value); marked.set(new Set()); }} placeholder="搜索标题、BV 或 AV 号" testID="task-search" /></View>
-        <Choice label="任务状态" value={filter()} onChange={(value) => { filter.set(value); marked.set(new Set()); }} items={[
-          { value: "all", title: "全部状态" }, { value: "downloading", title: "下载中" }, { value: "queued", title: "等待中" },
-          { value: "paused", title: "已暂停" }, { value: "completed", title: "已完成" }, { value: "failed", title: "失败" },
+        <View class="flex-1"><Field label={t("task.search")} value={query()} onChange={(value) => { query.set(value); marked.set(new Set()); }} placeholder={t("task.query")} testID="task-search" /></View>
+        <Choice label={t("task.filter")} value={filter()} onChange={(value) => { filter.set(value); marked.set(new Set()); }} items={[
+          { value: "all", title: t("task.all") }, { value: "downloading", title: t("task.downloading") }, { value: "queued", title: t("task.queued") },
+          { value: "paused", title: t("task.paused") }, { value: "completed", title: t("task.completed") }, { value: "failed", title: t("task.failed") },
         ]} />
-        <Action label={oldestFirst() ? "最早优先" : "最新优先"} size="small" onPress={() => oldestFirst.set(!oldestFirst())} />
+        <Action label={oldestFirst() ? t("task.oldest") : t("task.newest")} size="small" onPress={() => oldestFirst.set(!oldestFirst())} />
       </View>
     </Section>
-    <View class="flex-row gap-2 items-center">
-      <Action label="全部开始" size="small" disabled={bulkBusy() || pending().size > 0 || !eligible("start")} onPress={() => { void bulk("start"); }} />
-      <Action label="全部暂停" size="small" disabled={bulkBusy() || pending().size > 0 || !eligible("pause")} onPress={() => { void bulk("pause"); }} />
-      <Action label="重试失败" size="small" disabled={bulkBusy() || pending().size > 0 || !eligible("retry")} onPress={() => { void bulk("retry"); }} />
+    <View class="flex-row flex-wrap gap-2 items-center">
+      <Action label={t("task.startAll")} size="small" disabled={bulkBusy() || pending().size > 0 || !eligible("start")} onPress={() => { void bulk("start"); }} />
+      <Action label={t("task.pauseAll")} size="small" disabled={bulkBusy() || pending().size > 0 || !eligible("pause")} onPress={() => { void bulk("pause"); }} />
+      <Action label={t("task.retryAll")} size="small" disabled={bulkBusy() || pending().size > 0 || !eligible("retry")} onPress={() => { void bulk("retry"); }} />
       <If when={visible().length > 0}>
-        <Check label="全选可见" checked={chosen().length === visible().length} disabled={bulkBusy()}
+        <Check label={t("task.selectVisible")} checked={chosen().length === visible().length} disabled={bulkBusy()}
           onChange={(checked) => marked.set(new Set(checked ? visible().map((t) => t.id) : []))} />
         <If when={chosen().length > 0}>
-          <Action label={"移除所选 (" + chosen().length + ")…"} size="small" danger disabled={bulkBusy() || !!pending().size} onPress={() => { void removeChosen(); }} />
+          <Action label={t("task.removeSelected", { count: chosen().length })} size="small" danger disabled={bulkBusy() || !!pending().size} onPress={() => { void removeChosen(); }} />
         </If>
       </If>
-      <If when={bulkBusy()}><Text class="text-muted-foreground text-xs">正在处理全部任务…</Text></If>
+      <If when={bulkBusy()}><Text class="text-muted-foreground text-xs">{t("task.working")}</Text></If>
     </View>
     <ErrorMessage text={failure()} />
     <If when={notice()}><Text class="text-muted-foreground text-xs">{notice()}</Text></If>
     <If when={tasks().length > 0} else={<View class="flex-1 justify-center items-center gap-2">
-      <Text class="text-foreground">{props.tasks.length ? "没有匹配任务" : "暂无下载任务"}</Text>
-      <Text class="text-muted-foreground text-sm">{props.tasks.length ? "调整搜索或任务状态筛选" : "通过“新建下载”添加内容"}</Text>
+      <Text class="text-foreground">{props.tasks.length ? t("task.noMatch") : t("task.empty")}</Text>
+      <Text class="text-muted-foreground text-sm">{props.tasks.length ? t("task.noResultsHint") : t("task.emptyHint")}</Text>
     </View>}>
       <List each={rows()} keyExtractor={(task) => task.id} estimatedItemSize={60} class="flex-1 min-h-0" testID="task-list">
         {(task) => <If when={task().header} else={<View class="flex-row gap-2 py-2 border-b border-border items-center">
           <View class="flex-1 min-w-0 gap-1">
             <Check label={task().title} lines={1} checked={marked().has(task().id)} disabled={bulkBusy()}
               onChange={() => marked.update((old) => toggleKey(old, task().id))} />
-            <Text class="text-muted-foreground text-xs" style={{ numberOfLines: 1 }}>{task().status}{task().total > 0 ? ` · ${Math.min(100, Math.floor(task().received / task().total * 100))}% · ${bytes(task().received)} / ${bytes(task().total)}` : ""}</Text>
+            <Text class="text-muted-foreground text-xs" style={{ numberOfLines: task().total > 0 ? 2 : 1 }}>{progressText(task())}</Text>
             <If when={task().total > 0}><DownloadProgress title={task().title} received={task().received} total={task().total} /></If>
-            <If when={task().error}><Text class="text-destructive text-xs" style={{ numberOfLines: 1 }}>{task().error}</Text></If>
+            <If when={task().error}><Text class="text-destructive text-xs" style={{ numberOfLines: 1 }}>{coreText(task().error)}</Text></If>
           </View>
-          <View class="w-16">
-            <If when={task().phase === "failed"} else={<Text class="text-muted-foreground text-xs">{phaseNames[task().phase] ?? task().phase}</Text>}>
-              <Action label="失败…" size="small" accessibilityLabel={`查看错误：${task().title}`} onPress={() => { void showError(task()); }} />
+          <View class={locale() === "zh-CN" ? "w-16" : "w-24"}>
+            <If when={task().phase === "failed"} else={<Text class="text-muted-foreground text-xs">{phaseName(task().phase)}</Text>}>
+              <Action label={t("task.failedButton")} size="small" accessibilityLabel={t("task.viewError", { title: task().title })} onPress={() => { void showError(task()); }} />
             </If>
           </View>
-          <View class="w-16">
+          <View class={locale() === "zh-CN" ? "w-16" : "w-20"}>
             <If when={canPause(task()) || task().phase === "paused" || task().phase === "failed" || task().phase === "pausing"}>
-              <Action label={task().phase === "failed" ? "重试" : task().phase === "paused" ? "开始" : task().phase === "pausing" ? "暂停中" : "暂停"}
-                accessibilityLabel={`${task().phase === "failed" ? "重试" : task().phase === "paused" ? "开始" : "暂停"}：${task().title}`} size="small"
+              <Action label={task().phase === "failed" ? t("common.retry") : task().phase === "paused" ? t("task.start") : task().phase === "pausing" ? t("task.pausing") : t("task.pause")}
+                accessibilityLabel={t("common.titleDetail", { title: task().phase === "failed" ? t("common.retry") : task().phase === "paused" ? t("task.start") : t("task.pause"), detail: task().title })} size="small"
                 disabled={disabled(task().id) || task().phase === "pausing"} onPress={() => { void run(task().id, () => props.onCommand(canPause(task()) ? "pause" : task().phase === "failed" ? "retry" : "start", task().id)); }} />
             </If>
           </View>
-          <View class="w-20"><Action label="打开目录" size="small" accessibilityLabel={`打开目录：${task().title}`} disabled={disabled(task().id)} onPress={() => { void run(task().id, () => props.onOpen(task().outputDir)); }} /></View>
-          <View class="w-24"><Action label={task().phase === "completed" ? "移除记录…" : "删除任务…"} size="small" danger accessibilityLabel={`移除：${task().title}`} disabled={disabled(task().id)} onPress={() => { void remove(task()); }} /></View>
+          <View class={locale() === "ja" ? "w-28" : locale() === "en" ? "w-24" : "w-20"}><Action label={t("common.open")} size="small" accessibilityLabel={t("task.openFolder", { title: task().title })} disabled={disabled(task().id)} onPress={() => { void run(task().id, () => props.onOpen(task().outputDir)); }} /></View>
+          <View class="w-24"><Action label={task().phase === "completed" ? t("task.removeEntry") : t("task.delete")} size="small" danger accessibilityLabel={t("task.removeLabel", { title: task().title })} disabled={disabled(task().id)} onPress={() => { void remove(task()); }} /></View>
         </View>}>
           <View class="flex-row items-center py-2 gap-2 border-b border-border">
-            <Action label={collapsed().has(task().group) ? "展开" : "收起"} size="small"
+            <Action label={collapsed().has(task().group) ? t("task.expand") : t("task.collapse")} size="small"
               onPress={() => { collapsed.update((old) => toggleKey(old, task().group)); marked.set(new Set()); }} />
             <Text class="flex-1 text-foreground font-semibold text-sm" style={{ numberOfLines: 1 }}>{task().groupTitle}</Text>
-            <Text class="text-muted-foreground text-xs">{task().header} 项</Text>
+            <Text class="text-muted-foreground text-xs">{t("task.items", { count: task().header ?? 0 })}</Text>
           </View>
         </If>}
       </List>
     </If>
-    <Text class="text-muted-foreground text-xs">显示 {tasks().length} / {props.tasks.length} 项任务</Text>
+    <Text class="text-muted-foreground text-xs">{t("task.showing", { shown: tasks().length, total: props.tasks.length })}</Text>
   </View>;
 }

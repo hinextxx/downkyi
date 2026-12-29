@@ -12,7 +12,7 @@ DownKyi Native 在 Rust 与 NSH 上重写了 [DownKyiCore](https://github.com/cr
 
 | 项目 | 用途 | 许可声明 |
 | --- | --- | --- |
-| [NSH](https://github.com/longbridge/nsh/tree/v0.11.0) | Rust 和 TSX 运行时、桌面宿主与基础控件 | Apache-2.0 |
+| [NSH](https://github.com/longbridge/nsh/tree/v0.11.1) | Rust 和 TSX 运行时、桌面宿主与基础控件 | Apache-2.0 |
 | [Turso](https://github.com/tursodatabase/turso) | 本地嵌入式数据库 | MIT |
 | [FFmpeg 9.1](https://github.com/FFmpeg/FFmpeg/tree/n9.1) | 独立的 `ffmpeg` 与 `ffprobe` 可执行文件 | [FFmpeg 许可说明](https://github.com/FFmpeg/FFmpeg/blob/n9.1/LICENSE.md) |
 

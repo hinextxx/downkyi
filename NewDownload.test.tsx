@@ -1,7 +1,7 @@
 import { expect, open, test } from "nsh/test";
 
 test("selects episodes and quality in one form and submits without a prepare step", async () => {
-  const app = await open("./tests/fixtures/new-download.tsx", { platform: "macos", width: 1100, height: 900 });
+  const app = await open("./tests/fixtures/new-download.tsx", { platform: "macos", locale: "zh-CN", width: 1100, height: 900 });
   await app.type("id:content-address", "one"); await app.press("解析内容");
   await app.waitUntil(() => app.enabled("加入 3 个下载任务"));
   expect(app.shows("准备下载")).toBe(false);
@@ -17,7 +17,7 @@ test("selects episodes and quality in one form and submits without a prepare ste
 });
 
 test("keeps selection interactive while loading and rejects results from an older address", async () => {
-  const app = await open("./tests/fixtures/new-download.tsx", { platform: "macos", width: 1100, height: 900 });
+  const app = await open("./tests/fixtures/new-download.tsx", { platform: "macos", locale: "zh-CN", width: 1100, height: 900 });
   await app.press("延迟媒体选项");
   await app.type("id:content-address", "one"); await app.press("解析内容");
   expect(app.enabled("加入 3 个下载任务")).toBe(false);
@@ -35,7 +35,7 @@ test("keeps selection interactive while loading and rejects results from an olde
 });
 
 test("allows attachment-only downloads without waiting for media availability", async () => {
-  const app = await open("./tests/fixtures/new-download.tsx", { platform: "macos", width: 1100, height: 900, colorScheme: "dark", reducedMotion: true });
+  const app = await open("./tests/fixtures/new-download.tsx", { platform: "macos", locale: "zh-CN", width: 1100, height: 900, colorScheme: "dark", reducedMotion: true });
   await app.press("延迟媒体选项");
   await app.type("id:content-address", "one"); await app.press("解析内容");
   await app.press("视频"); await app.press("音频");
@@ -47,7 +47,7 @@ test("allows attachment-only downloads without waiting for media availability", 
 });
 
 test("recovers a failed episode inline and keeps its existing selections", async () => {
-  const app = await open("./tests/fixtures/new-download.tsx", { platform: "macos", width: 1100, height: 900 });
+  const app = await open("./tests/fixtures/new-download.tsx", { platform: "macos", locale: "zh-CN", width: 1100, height: 900 });
   await app.press("分集2加载失败");
   await app.type("id:content-address", "one"); await app.press("解析内容");
   await app.waitFor("模拟媒体接口失败");
@@ -59,7 +59,7 @@ test("recovers a failed episode inline and keeps its existing selections", async
 });
 
 test("prevents duplicate submissions and retains only failed episodes for another attempt", async () => {
-  const app = await open("./tests/fixtures/new-download.tsx", { platform: "macos", width: 1100, height: 900 });
+  const app = await open("./tests/fixtures/new-download.tsx", { platform: "macos", locale: "zh-CN", width: 1100, height: 900 });
   await app.press("分集2提交失败"); await app.press("延迟加入任务");
   await app.type("id:content-address", "one"); await app.press("解析内容");
   await app.waitUntil(() => app.enabled("加入 3 个下载任务"));
@@ -74,7 +74,7 @@ test("prevents duplicate submissions and retains only failed episodes for anothe
 });
 
 test("a new address can be submitted while an earlier batch is pending", async () => {
-  const app = await open("./tests/fixtures/new-download.tsx", { platform: "macos", width: 1100, height: 760 });
+  const app = await open("./tests/fixtures/new-download.tsx", { platform: "macos", locale: "zh-CN", width: 1100, height: 760 });
   await app.press("延迟加入任务");
   await app.type("id:content-address", "one"); await app.press("解析内容");
   await app.waitUntil(() => app.enabled("加入 3 个下载任务"));
@@ -88,7 +88,7 @@ test("a new address can be submitted while an earlier batch is pending", async (
 });
 
 test("an explicit episode initially selects only the linked page", async () => {
-  const app = await open("./tests/fixtures/new-download.tsx", { platform: "macos", width: 1100, height: 760 });
+  const app = await open("./tests/fixtures/new-download.tsx", { platform: "macos", locale: "zh-CN", width: 1100, height: 760 });
   await app.type("id:content-address", "part"); await app.press("解析内容");
   await app.waitUntil(() => app.enabled("加入 1 个下载任务"));
   await app.press("加入 1 个下载任务"); await app.waitFor("已加入 1 个任务");
@@ -96,7 +96,7 @@ test("an explicit episode initially selects only the linked page", async () => {
 });
 
 test("groups changed quality decisions without resubmitting the successful item", async () => {
-  const app = await open("./tests/fixtures/new-download.tsx", { platform: "macos", width: 1100, height: 760 });
+  const app = await open("./tests/fixtures/new-download.tsx", { platform: "macos", locale: "zh-CN", width: 1100, height: 760 });
   await app.press("模拟画质过期");
   await app.type("id:content-address", "one"); await app.press("解析内容");
   await app.waitUntil(() => app.enabled("加入 3 个下载任务"));
@@ -109,7 +109,7 @@ test("groups changed quality decisions without resubmitting the successful item"
 });
 
 test("refreshing preserves selections by cid even when page handles change", async () => {
-  const app = await open("./tests/fixtures/new-download.tsx", { platform: "macos", width: 1100, height: 900 });
+  const app = await open("./tests/fixtures/new-download.tsx", { platform: "macos", locale: "zh-CN", width: 1100, height: 900 });
   await app.type("id:content-address", "refresh"); await app.press("解析内容");
   await app.waitUntil(() => app.enabled("加入 3 个下载任务"));
   await app.press("2. 第 2 集");
@@ -123,7 +123,7 @@ test("refreshing preserves selections by cid even when page handles change", asy
 });
 
 test("interactive stories always include the video and explain offline playback", async () => {
-  const app = await open("./tests/fixtures/new-download.tsx", { platform: "macos", width: 900, height: 740, colorScheme: "dark" });
+  const app = await open("./tests/fixtures/new-download.tsx", { platform: "macos", locale: "zh-CN", width: 900, height: 740, colorScheme: "dark" });
   await app.type("id:content-address", "story"); await app.press("解析内容");
   await app.waitUntil(() => app.enabled("加入 1 个下载任务"));
   expect(app.texts().join(" ")).toContain("index.html");
@@ -131,4 +131,19 @@ test("interactive stories always include the video and explain offline playback"
   await app.press("加入 1 个下载任务");
   await app.waitFor("已加入 1 个任务");
   expect(app.texts().join(" ")).toContain("提交 p1:80:7:VA");
+});
+
+test("handles a quality change in English without translating the source title", async () => {
+  const app = await open("./tests/fixtures/new-download.tsx", { platform: "macos", locale: "en-US", width: 1100, height: 900 });
+  await app.press("模拟画质过期");
+  await app.type("id:content-address", "one");
+  await app.press("Get details");
+  await app.waitUntil(() => app.enabled("Add to downloads (3)"));
+  expect(app.texts()).toContain("All episodes");
+  expect(app.texts()).toContain("1. 第 1 集");
+  await app.press("Add to downloads (3)");
+  await app.waitFor("Use best quality for all (2)");
+  expect(app.texts().join(" ")).toContain("The selected quality or codec is no longer available.");
+  await app.press("Use best quality for all (2)");
+  await app.waitFor("Added to downloads: 2");
 });

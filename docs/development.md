@@ -4,7 +4,7 @@
 
 ## 从源码运行
 
-macOS 开发需要 Xcode Command Line Tools、支持 Rust 2024 edition 的稳定工具链和 [NSH 0.11.0](https://github.com/longbridge/nsh/releases/tag/v0.11.0)。请确保 `nsh` 在 `PATH` 中，版本与 [Cargo.toml](../Cargo.toml) 的 `nsh-core` 一致。
+macOS 开发需要 Xcode Command Line Tools、支持 Rust 2024 edition 的稳定工具链和 [NSH 0.11.1](https://github.com/longbridge/nsh/releases/tag/v0.11.1)。请确保 `nsh` 在 `PATH` 中，版本与 [Cargo.toml](../Cargo.toml) 的 `nsh-core` 一致。
 
 ```sh
 git clone https://github.com/hinextxx/downkyi.git
@@ -15,7 +15,13 @@ cd downkyi
 ./scripts/dev run
 ```
 
+本机升级到新的 NSH 稳定版后，`./scripts/dev` 的 `check`、`build`、`test`、`run` 和 `package` 会同步 Cargo 依赖、构建及发布工作流的四平台校验值和当前开发文档。首次同步需要连接 GitHub 和 crates.io。脚本不会自动降级，CI 始终使用仓库锁定的版本。
+
 `./scripts/build-ffmpeg` 下载并校验 FFmpeg 9.1 源码，在本地构建启用系统 zlib 的 Release 版 FFmpeg 和 ffprobe。仅做界面检查或运行界面测试时可以跳过此步。
+
+## 界面语言
+
+桌面界面使用 NSH 的 `nsh/i18n` 和 [locales](../locales) 下的三语词条。新增文案时请同时提供 `zh`、`en` 和 `ja`，保持每种语言的占位符一致。默认跟随系统语言偏好，也可在设置里固定语言。偏好单独存入本地 Turso。离线互动播放器使用生成时选定的语言，跟随系统时采用浏览器的语言偏好。
 
 ## 工作目录
 
@@ -83,7 +89,7 @@ work_dir="$(./scripts/dev root)"
 
 ## 应用更新与签名
 
-[客户端](../ui/updates.ts) 使用 [NSH 官方更新窗口](https://github.com/longbridge/nsh/blob/v0.11.0/website/modules/nsh-updater.md)。正式包从 `nsh.json` 的 `updater.github` 获取最新正式版的 `latest.json` 和 `latest.json.sig`，用内置公钥验证清单，再按平台和架构下载。开发模式不执行更新。v0.2.0 尚无清单，首个支持更新的正式版发布前，本地打包调试可能收到 HTTP 404。
+[客户端](../ui/updates.ts) 使用 [NSH 官方更新窗口](https://github.com/longbridge/nsh/blob/v0.11.1/website/modules/nsh-updater.md)。正式包从 `nsh.json` 的 `updater.github` 获取最新正式版的 `latest.json` 和 `latest.json.sig`，用内置公钥验证清单，再按平台和架构下载。开发模式不执行更新。v0.3.0 是首个支持应用内更新的版本。
 
 ### 发布密钥
 
@@ -96,3 +102,4 @@ work_dir="$(./scripts/dev root)"
 - [验证脚本](../scripts/verify-release.py) 从只读挂载的正式 DMG 归档最终签名的 `.app`。Windows ZIP 和 Linux tar.gz 复用通过启动检查的包，另存带版本号的副本供 NSH 使用。四个原下载地址保留，所有更新包均包含 FFmpeg 和 ffprobe。
 - [更新脚本](../scripts/desktop-updates.py) 校验上一正式版的四个归档，再运行 `nsh update-manifest --previous`。v0.3.0 首次提供完整更新包，此后从上一正式版生成四份差分补丁。清单中的链接固定到具体版本，生成后再检查平台、文件大小和 SHA-256。更新 NSH 时同步修改构建与发布两个工作流的版本和 CLI 校验值。
 - 保留上一版带版本号的完整归档。缺少基准归档时停止发布，避免悄悄漏发差分包。客户端跨版本更新、安装文件有变化或补丁校验失败时，由 NSH 自动回退到完整更新包。
+- 应用内更新说明默认使用中文。可在同一目录提供 `vX.Y.Z.en.md` 和 `vX.Y.Z.ja.md`，仅写本次变更。工作流会将它们的链接和摘要写入签名清单，客户端按界面语言获取说明。

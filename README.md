@@ -33,6 +33,7 @@
 - **按标题整理文件**　同一部作品的分集默认存入同一个文件夹。共 8 集时从 `1` 开始，15 集时从 `01` 开始。遇到重名文件会追加编号，保留原文件。
 - **按需保存音视频和附件**　支持 DASH 和 DURL。单独保存音频时保留原编码，还可选 JPEG 封面、SRT 字幕、XML 和 ASS 弹幕。封面可嵌入 MP4。
 - **本地存储与深色模式**　可选浅色、深色或跟随系统。任务和设置保存在本地嵌入式 [Turso](https://github.com/tursodatabase/turso) 数据库，macOS 登录凭据保存在系统钥匙串中。
+- **多语言界面**　默认跟随系统，也可在设置里选择简体中文、英语或日语，切换后立即生效。
 - **应用内更新**　从 v0.3.0 起，支持检查新版和退出时安装。优先下载相邻版本的增量补丁，校验失败时自动改用完整更新包。
 
 | 下载任务 · 深色 | 下载设置 · 浅色 |
@@ -67,7 +68,7 @@ v0.2.0 及更早版本的用户需要手动安装一次 v0.3.0 或更高版本�
 
 ## 从源码运行
 
-以下以 macOS 为例，需要 Xcode Command Line Tools、支持 Rust 2024 edition 的稳定工具链和 [NSH 0.11.0](https://github.com/longbridge/nsh/releases/tag/v0.11.0)。
+以下以 macOS 为例，需要 Xcode Command Line Tools、支持 Rust 2024 edition 的稳定工具链和 [NSH 0.11.1](https://github.com/longbridge/nsh/releases/tag/v0.11.1)。
 
 ```sh
 git clone https://github.com/hinextxx/downkyi.git

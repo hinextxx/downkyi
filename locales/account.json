@@ -1,0 +1,18 @@
+{
+  "_version": 2,
+  "account.scan": {"zh":"使用哔哩哔哩客户端扫码","en":"Scan with the Bilibili app.","ja":"Bilibili アプリでスキャンしてください。"},
+  "account.success": {"zh":"登录已验证","en":"Signed in successfully.","ja":"ログインを確認しました。"},
+  "account.expired": {"zh":"二维码已过期，请重新生成","en":"QR code expired. Generate a new one.","ja":"QR コードの有効期限が切れました。再発行してください。"},
+  "account.confirm": {"zh":"已扫码，请在手机上确认","en":"Scanned. Confirm on your phone.","ja":"スキャンしました。スマートフォンで確認してください。"},
+  "account.signedIn": {"zh":"已登录：%{name}","en":"Signed in as %{name}","ja":"ログイン中：%{name}"},
+  "account.signedOut": {"zh":"尚未登录","en":"Not signed in","ja":"未ログイン"},
+  "account.verify": {"zh":"验证已保存登录","en":"Check saved login","ja":"保存したログイン情報を確認"},
+  "account.logout": {"zh":"退出登录","en":"Sign out","ja":"ログアウト"},
+  "account.qr": {"zh":"扫码登录","en":"Sign in with a QR code","ja":"QR コードでログイン"},
+  "account.generate": {"zh":"生成二维码","en":"Generate QR code","ja":"QR コードを発行"},
+  "account.qrLabel": {"zh":"Bilibili 登录二维码","en":"Bilibili sign-in QR code","ja":"Bilibili ログイン用 QR コード"},
+  "account.cookie": {"zh":"使用 Cookie 登录","en":"Sign in with a cookie","ja":"Cookie でログイン"},
+  "account.paste": {"zh":"粘贴已登录请求的 Cookie header 值","en":"Paste the Cookie header value from a signed-in request","ja":"ログイン済みのリクエストから Cookie ヘッダーの値を貼り付け"},
+  "account.storage": {"zh":"macOS 使用系统钥匙串保存登录信息。其他平台仅在本次运行中有效。验证失败会保留原有登录信息。","en":"macOS stores your login in Keychain. Other platforms keep it only until you quit. If verification fails, your existing login is kept.","ja":"macOS ではログイン情報をキーチェーンに保存します。他の環境ではアプリを終了すると破棄します。認証に失敗しても元のログイン情報は保持されます。"},
+  "account.login": {"zh":"验证并登录","en":"Verify and sign in","ja":"認証してログイン"}
+}

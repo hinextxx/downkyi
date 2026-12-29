@@ -1,7 +1,7 @@
 import { expect, open, test } from "nsh/test";
 
 test("applies common whole-series choices and preserves an individual override", async () => {
-  const app = await open("./tests/fixtures/episode-settings.tsx", { platform: "macos", width: 1100, height: 760 });
+  const app = await open("./tests/fixtures/episode-settings.tsx", { platform: "macos", locale: "zh-CN", width: 1100, height: 760 });
   expect(app.texts()).toContain("整剧全集");
   await app.press("id:series-quality");
   // Only 720P is shared by every episode; 1080P stays a per-episode option.
@@ -20,7 +20,7 @@ test("applies common whole-series choices and preserves an individual override",
 });
 
 test("handles incompatible availability, busy state, partial selection and audio-only", async () => {
-  const app = await open("./tests/fixtures/episode-settings.tsx", { platform: "macos", width: 840, height: 600, colorScheme: "dark", reducedMotion: true });
+  const app = await open("./tests/fixtures/episode-settings.tsx", { platform: "macos", locale: "zh-CN", width: 840, height: 600, colorScheme: "dark", reducedMotion: true });
   await app.press("仅选部分分集");
   expect(app.texts()).toContain("已选分集");
   await app.press("切换忙碌状态");
@@ -38,7 +38,7 @@ test("handles incompatible availability, busy state, partial selection and audio
 });
 
 test("supports keyboard selection and retains choices when list cells are reused", async () => {
-  const app = await open("./tests/fixtures/episode-settings.tsx", { platform: "macos", width: 1100, height: 760 });
+  const app = await open("./tests/fixtures/episode-settings.tsx", { platform: "macos", locale: "zh-CN", width: 1100, height: 760 });
   await app.keyboard.press("tab");
   await app.keyboard.press("space");
   await app.keyboard.press("down");

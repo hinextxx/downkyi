@@ -65,6 +65,12 @@ def sign(config, repo, folder, previous):
 
     # No links, tables or installation instructions in the native release notes.
     notes = Path(f"docs/releases/v{version}.md").read_text(encoding="utf-8").split("### 下载与安装")[0]
+    localized = {}
+    for lang in ("en", "ja"):
+        path = Path(f"docs/releases/v{version}.{lang}.md")
+        if path.is_file():
+            localized[lang] = path
+            command.extend(["--notes", f"{lang}={path}"])
     secret = os.environ.pop("NSH_UPDATE_SECRET", "").strip()
     if not secret:
         raise ValueError("Missing NSH_UPDATE_SECRET")
@@ -83,6 +89,15 @@ def sign(config, repo, folder, previous):
             set(data["platforms"]) != set(current) or not (folder / "latest.json.sig").stat().st_size):
         raise ValueError("Invalid or incomplete signed feed")
     expected = {"latest.json", "latest.json.sig"}
+    translations = data.get("localizedNotes", {})
+    if set(translations) != set(localized):
+        raise ValueError("Incorrect languages in signed release notes")
+    for lang in localized:
+        path = folder / f"notes.{lang}.md"
+        entry = translations[lang]
+        if entry["url"] != f"{base}/{path.name}" or entry["sha256"] != digest(path):
+            raise ValueError(f"Incorrect signed release notes for {lang}")
+        expected.add(path.name)
     for platform, path in current.items():
         entry = data["platforms"][platform]
         check_file(entry, base, path)

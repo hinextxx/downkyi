@@ -1,3 +1,4 @@
+import { t } from "nsh/i18n";
 import { effect, signal } from "nsh";
 import { AlertDialog } from "nsh/base";
 import { promptForUpdate, shellInfo } from "nsh/updater";
@@ -29,8 +30,8 @@ export function watchUpdates() {
     waiting.set(null);
     checking.set(true);
     // NSH owns skip/remind, verification, delta fallback and install on quit.
-    void promptForUpdate({ quiet: request === "launch", locale: "zh-CN" })
-      .catch(() => { if (request === "manual") error.set("无法检查更新，请稍后重试。"); })
+    void promptForUpdate({ quiet: request === "launch", locale: t("app.locale") })
+      .catch(() => { if (request === "manual") error.set(t("update.error")); })
       .finally(() => checking.set(false));
   });
 }
@@ -38,14 +39,14 @@ export function watchUpdates() {
 export async function requestUpdate() {
   if (!ready() || checking() || deferred()) return;
   if (!installedVersion) {
-    await AlertDialog.show({ title: "检查更新", description: "请在打包后的 DownKyi 中检查更新。",
-      actions: [{ id: "close", label: "知道了", role: "cancel" }] });
+    await AlertDialog.show({ title: t("update.title"), description: t("update.packaged"),
+      actions: [{ id: "close", label: t("common.ok"), role: "cancel" }] });
     return;
   }
   if (downloadsBusy()) {
-    const result = await AlertDialog.show({ title: "下载完成后检查更新？",
-      description: "等下载和合并任务结束或暂停后，再检查新版本。",
-      actions: [{ id: "cancel", label: "取消", role: "cancel" }, { id: "wait", label: "稍后检查" }] });
+    const result = await AlertDialog.show({ title: t("update.ask"),
+      description: t("update.idle"),
+      actions: [{ id: "cancel", label: t("common.cancel"), role: "cancel" }, { id: "wait", label: t("update.defer") }] });
     if (result.action !== "wait" || checking()) return;
   }
   waiting.set("manual");
