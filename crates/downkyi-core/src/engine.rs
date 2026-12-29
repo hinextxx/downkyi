@@ -1,9 +1,10 @@
 use crate::{
     Error, Result,
     artifacts::{self, output},
-    bilibili::{Bilibili, Session, Stream},
+    bilibili::{Bilibili, Playback, Session, Stream, select_subtitles},
     interactive, media,
     model::*,
+    pacing::{Bandwidth, Flow},
     storage::Store,
     transfer,
 };
@@ -76,6 +77,7 @@ pub struct Engine {
     commands: Mutex<()>,
     pub bilibili: Bilibili,
     controls: Mutex<HashMap<String, CancellationToken>>,
+    bandwidth: Arc<Bandwidth>,
     workers: Semaphore,
     stopped: Notify,
     shutdown: CancellationToken,
@@ -129,7 +131,10 @@ impl Engine {
             tasks.insert(task.id.clone(), task);
         }
         let workers = settings.max_downloads.clamp(1, 16);
+        let bandwidth = Arc::new(Bandwidth::default());
+        bandwidth.set(settings.global_limit, settings.task_limit);
         let engine = Arc::new(Self {
+            bandwidth,
             store: Mutex::new(store),
             tasks: Arc::new(RwLock::new(tasks)),
             settings: RwLock::new(settings),
@@ -259,7 +264,18 @@ impl Engine {
         let mut audio_codec = String::new();
         let mut durl_sizes = Vec::new();
         if selection.has_media() {
-            let playback = tokio::select! {_=self.shutdown.cancelled()=>return Err(Error::Cancelled),result=self.bilibili.selected(&page,quality,selection.audio.then_some(0))=>result?};
+            let audio = selection
+                .audio
+                .then_some(match selection.audio_preference.as_str() {
+                    "eac3" => 30250,
+                    "flac" => 30251,
+                    "aac" => 30280,
+                    _ => 0,
+                });
+            let playback = tokio::select! {
+                _ = self.shutdown.cancelled() => return Err(Error::Cancelled),
+                result = self.bilibili.selected(&page, quality, audio) => result?,
+            };
             transport = if playback.video.is_empty() && playback.audio.is_empty() {
                 "durl"
             } else {
@@ -301,6 +317,7 @@ impl Engine {
                         .iter()
                         .max_by_key(|s| {
                             (
+                                s.audio_codec == selection.audio_preference,
                                 match s.audio_codec.as_str() {
                                     "flac" => 3,
                                     "eac3" => 2,
@@ -562,7 +579,25 @@ impl Engine {
         {
             return Err(Error::Invalid("请填写有效目录和并发数".into()));
         }
+        settings.defaults.validate()?;
+        if !(1..=16).contains(&settings.connections)
+            || settings.global_limit > 1_048_576
+            || settings.task_limit > 1_048_576
+            || !matches!(
+                settings.preferred_quality,
+                0 | 16 | 32 | 64 | 74 | 80 | 112 | 116 | 120 | 122 | 127
+            )
+            || !matches!(settings.preferred_codec, 0 | 7 | 12 | 13)
+            || !matches!(
+                settings.dynamic_range.as_str(),
+                "auto" | "sdr" | "hdr" | "dolby"
+            )
+        {
+            return Err(Error::Invalid("下载偏好无效".into()));
+        }
         self.store.lock().await.set("settings", &settings).await?;
+        self.bandwidth
+            .set(settings.global_limit, settings.task_limit);
         *self.settings.write().await = settings;
         Ok(())
     }
@@ -756,6 +791,7 @@ impl Engine {
             && t.phase == Phase::Downloading
         {
             t.status = label.into();
+            t.speed = None;
         }
     }
 
@@ -806,76 +842,7 @@ impl Engine {
             if !artifacts::valid(&output).await? {
                 let video = dir.join("video.bin");
                 let audio = dir.join("audio.bin");
-                let mut segments = Vec::new();
-                if plan.transport == "durl" {
-                    if plan.durl_sizes.is_empty() {
-                        return Err(Error::Conflict(
-                            "此旧任务缺少分段契约，请重新创建任务".into(),
-                        ));
-                    }
-                    let mut pending = Vec::new();
-                    for index in 0..plan.durl_sizes.len() {
-                        let target = dir.join(format!("segment-{index}.bin"));
-                        if !transfer::complete(&target).await? {
-                            pending.push(index);
-                        }
-                        segments.push(target);
-                    }
-                    if !pending.is_empty() {
-                        let playback = tokio::select! {_=cancel.cancelled()=>return Err(Error::Cancelled),p=self.bilibili.playback(&plan.page,plan.quality)=>p?};
-                        validate_durl(plan, &playback)?;
-                        for index in pending {
-                            self.download_stream(
-                                id,
-                                &playback.durl[index],
-                                &segments[index],
-                                &format!("{}:durl:{index}:{}", plan.page.cid, plan.quality),
-                                cancel,
-                            )
-                            .await?;
-                        }
-                    }
-                } else {
-                    let video_done = !plan.selection.video || transfer::complete(&video).await?;
-                    let audio_done = !plan.selection.audio || transfer::complete(&audio).await?;
-                    if !video_done || !audio_done {
-                        let playback = tokio::select! {_=cancel.cancelled()=>return Err(Error::Cancelled),p=self.bilibili.selected(&plan.page,plan.quality,(!audio_done).then_some(plan.audio_quality))=>p?};
-                        if !video_done {
-                            let stream = playback
-                                .video
-                                .iter()
-                                .find(|s| s.id == plan.quality && s.codec == plan.codec)
-                                .ok_or_else(|| {
-                                    Error::Conflict("已确认的视频画质或编码不可用".into())
-                                })?;
-                            self.download_stream(
-                                id,
-                                stream,
-                                &video,
-                                &format!("{}:video:{}:{}", plan.page.cid, plan.quality, plan.codec),
-                                cancel,
-                            )
-                            .await?;
-                        }
-                        if !audio_done {
-                            let stream = playback
-                                .audio
-                                .iter()
-                                .find(|s| {
-                                    s.id == plan.audio_quality && s.audio_codec == plan.audio_codec
-                                })
-                                .ok_or_else(|| Error::Conflict("已确认的音频资源不可用".into()))?;
-                            self.download_stream(
-                                id,
-                                stream,
-                                &audio,
-                                &format!("{}:audio:{}", plan.page.cid, plan.audio_quality),
-                                cancel,
-                            )
-                            .await?;
-                        }
-                    }
-                }
+                let segments = self.download_media(id, plan, dir, cancel).await?;
                 if cancel.is_cancelled() {
                     return Err(Error::Cancelled);
                 }
@@ -898,7 +865,7 @@ impl Engine {
             self.stage(id, "正在处理字幕").await;
             let subtitles = tokio::select! {_=cancel.cancelled()=>return Err(Error::Cancelled),result=self.bilibili.subtitles(&plan.page)=>result?};
             let mut names = std::collections::HashSet::new();
-            for subtitle in subtitles {
+            for subtitle in select_subtitles(subtitles, &plan.selection) {
                 let lang = safe_filename(&subtitle.language);
                 let lang = &lang[..lang.floor_char_boundary(48)];
                 let mut name = format!("{}.{lang}.srt", plan.stem);
@@ -937,7 +904,7 @@ impl Engine {
                 out.comments = serde_json::from_slice(&fs::read(&player_comments).await?)?;
             }
             let mut comments = None;
-            for ext in ["xml", "ass"] {
+            for &ext in plan.selection.danmaku_formats() {
                 let name = format!("{}.{ext}", plan.stem);
                 let path = dir.join(&name);
                 let ready = artifacts::valid(&path).await?;
@@ -1065,60 +1032,225 @@ impl Engine {
         }
         Ok(())
     }
-    async fn download_stream(
-        self: &Arc<Self>,
+    async fn download_media(
+        &self,
         id: &str,
-        stream: &Stream,
-        target: &Path,
-        resource: &str,
+        plan: &DownloadPlan,
+        dir: &Path,
         cancel: &CancellationToken,
-    ) -> Result<()> {
+    ) -> Result<Vec<PathBuf>> {
+        let mut files = Vec::new();
+        let mut segments = Vec::new();
+        if plan.transport == "durl" {
+            if plan.durl_sizes.is_empty() {
+                return Err(Error::Conflict(
+                    "此旧任务缺少分段契约，请重新创建任务".into(),
+                ));
+            }
+            for i in 0..plan.durl_sizes.len() {
+                let path = dir.join(format!("segment-{i}.bin"));
+                files.push((Media::Segment(i), path.clone()));
+                segments.push(path);
+            }
+        } else {
+            if plan.selection.video {
+                files.push((Media::Video, dir.join("video.bin")));
+            }
+            if plan.selection.audio {
+                files.push((Media::Audio, dir.join("audio.bin")));
+            }
+        }
+        let mut tracks = Vec::new();
+        let mut pending = Vec::new();
+        for (index, (kind, path)) in files.iter().enumerate() {
+            if cancel.is_cancelled() {
+                return Err(Error::Cancelled);
+            }
+            if transfer::complete(path).await? {
+                let n = fs::metadata(path).await?.len();
+                tracks.push((n, n));
+            } else {
+                tracks.push((0, plan.durl_sizes.get(index).copied().unwrap_or_default()));
+                pending.push((index, *kind, path));
+            }
+        }
+        if pending.is_empty() {
+            return Ok(segments);
+        }
+        let has_audio = pending
+            .iter()
+            .any(|(_, kind, _)| matches!(kind, Media::Audio));
+        let playback = tokio::select! {
+            _=cancel.cancelled()=>return Err(Error::Cancelled),
+            p=self.bilibili.selected(&plan.page,plan.quality,has_audio.then_some(plan.audio_quality))=>p?,
+        };
+        if !segments.is_empty() {
+            validate_durl(plan, &playback)?;
+        }
+        for &(i, kind, _) in &pending {
+            tracks[i].1 = kind.stream(&playback, plan)?.size;
+        }
+
+        let tasks = self.tasks.clone();
+        let task_id = id.to_owned();
+        let connections = self.settings.read().await.connections;
+        let flow = Flow::new(
+            self.bandwidth.clone(),
+            connections,
+            tracks,
+            move |received, total, speed| {
+                if let Ok(mut tasks) = tasks.try_write()
+                    && let Some(t) = tasks.get_mut(&task_id)
+                    && t.phase == Phase::Downloading
+                {
+                    t.received = received;
+                    t.total = total;
+                    t.speed = Some((std::time::Instant::now(), speed));
+                    t.status = "正在下载媒体".into();
+                }
+            },
+        );
         let client = transfer::client()?;
-        let mut last = None;
+        let group = cancel.child_token();
+        let download = |slot: usize| {
+            let (index, kind, path) = pending[slot];
+            let context = StreamContext {
+                plan,
+                client: &client,
+                flow: &flow,
+                cancel: &group,
+                playback: &playback,
+            };
+            async move {
+                let result = self.download_stream(context, index, kind, path).await;
+                if result.is_err() {
+                    context.cancel.cancel();
+                }
+                result
+            }
+        };
+        if segments.is_empty() && pending.len() == 2 && connections > 1 {
+            // Join both sides so cancellation always finishes writing each checkpoint.
+            let (a, b) = tokio::join!(download(0), download(1));
+            match (a, b) {
+                (Err(Error::Cancelled), Err(other)) => return Err(other),
+                (a, b) => {
+                    a?;
+                    b?;
+                }
+            }
+        } else {
+            for slot in 0..pending.len() {
+                download(slot).await?;
+            }
+        }
+        Ok(segments)
+    }
+
+    async fn download_stream(
+        &self,
+        context: StreamContext<'_>,
+        index: usize,
+        kind: Media,
+        target: &Path,
+    ) -> Result<()> {
+        let StreamContext {
+            client,
+            flow,
+            cancel,
+            plan,
+            playback,
+        } = context;
+        let resource = kind.resource(plan);
+        let mut urls = kind.stream(playback, plan)?.urls.clone();
         for attempt in 0..3 {
             if cancel.is_cancelled() {
                 return Err(Error::Cancelled);
             }
-            let url = stream
-                .urls
-                .get(attempt.min(stream.urls.len().saturating_sub(1)))
-                .ok_or_else(|| Error::Protocol("媒体流缺少地址".into()))?;
-            let tasks = self.tasks.clone();
-            let task_id = id.to_owned();
-            let progress: transfer::Progress = Arc::new(move |received, total| {
-                if let Ok(mut tasks) = tasks.try_write()
-                    && let Some(t) = tasks.get_mut(&task_id)
-                {
-                    if t.phase != Phase::Downloading {
-                        return;
-                    }
-                    t.received = received;
-                    t.total = total;
-                    t.status = "正在下载媒体".into();
-                }
-            });
-            let alternate = stream.urls.iter().find(|u| *u != url).map(String::as_str);
-            match transfer::download(
-                &client,
-                url,
-                alternate,
+            let track = transfer::Track {
+                urls: &urls,
                 target,
-                resource,
-                cancel.clone(),
-                progress,
-            )
-            .await
-            {
+                resource: &resource,
+                index,
+            };
+            let error = match transfer::download(client, track, attempt, cancel, flow).await {
                 Ok(()) => return Ok(()),
                 Err(Error::Cancelled) => return Err(Error::Cancelled),
-                Err(Error::ResumeRejected) => {
-                    transfer::reset(target).await?;
-                    last = Some(Error::ResumeRejected);
+                Err(error) => error,
+            };
+            if matches!(error, Error::ResumeRejected) {
+                transfer::reset(target).await?;
+            }
+            if attempt == 2 || matches!(error, Error::Io(_)) {
+                return Err(error);
+            }
+            flow.backoff();
+            let status = match &error {
+                Error::Network(e) => e.status().map(|s| s.as_u16()),
+                _ => None,
+            };
+            let delay = if status == Some(429) { 2_000 } else { 350 };
+            tokio::select! {
+                _=cancel.cancelled()=>return Err(Error::Cancelled),
+                _=tokio::time::sleep(Duration::from_millis(delay << attempt))=>{}
+            }
+            if attempt == 1 || matches!(status, Some(401 | 403 | 404 | 410)) {
+                // Refresh only the failed track. A completed peer stays on disk.
+                let new = tokio::select! {
+                    _=cancel.cancelled()=>return Err(Error::Cancelled),
+                    p=self.bilibili.selected(&plan.page,plan.quality,matches!(kind,Media::Audio).then_some(plan.audio_quality))=>p,
+                };
+                if let Ok(fresh) = new {
+                    if matches!(kind, Media::Segment(_)) {
+                        validate_durl(plan, &fresh)?;
+                    }
+                    urls = kind.stream(&fresh, plan)?.urls.clone();
                 }
-                Err(error) => last = Some(error),
             }
         }
-        Err(last.unwrap_or_else(|| Error::Protocol("没有可用媒体地址".into())))
+        unreachable!()
+    }
+}
+
+#[derive(Clone, Copy)]
+struct StreamContext<'a> {
+    plan: &'a DownloadPlan,
+    flow: &'a Flow,
+    client: &'a reqwest::Client,
+    cancel: &'a CancellationToken,
+    playback: &'a Playback,
+}
+
+#[derive(Clone, Copy)]
+enum Media {
+    Video,
+    Audio,
+    Segment(usize),
+}
+
+impl Media {
+    fn resource(self, plan: &DownloadPlan) -> String {
+        let cid = &plan.page.cid;
+        match self {
+            Self::Video => format!("{cid}:video:{}:{}", plan.quality, plan.codec),
+            Self::Audio => format!("{cid}:audio:{}", plan.audio_quality),
+            Self::Segment(index) => format!("{cid}:durl:{index}:{}", plan.quality),
+        }
+    }
+    fn stream<'a>(self, playback: &'a Playback, plan: &DownloadPlan) -> Result<&'a Stream> {
+        match self {
+            Self::Video => playback
+                .video
+                .iter()
+                .find(|s| s.id == plan.quality && s.codec == plan.codec)
+                .ok_or_else(|| Error::Conflict("已确认的视频画质或编码不可用".into())),
+            Self::Audio => playback
+                .audio
+                .iter()
+                .find(|s| s.id == plan.audio_quality && s.audio_codec == plan.audio_codec)
+                .ok_or_else(|| Error::Conflict("已确认的音频资源不可用".into())),
+            Self::Segment(i) => playback.durl.get(i).ok_or(Error::ResumeRejected),
+        }
     }
 }
 fn staging(task: &Task) -> PathBuf {

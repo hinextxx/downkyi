@@ -7,6 +7,7 @@ pub mod engine;
 mod interactive;
 pub mod media;
 pub mod model;
+pub mod pacing;
 pub mod storage;
 pub mod transfer;
 

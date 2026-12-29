@@ -27,6 +27,8 @@ export CARGO_TARGET_DIR="$work_dir/build/cargo"
 export CARGO_PROFILE_DEV_DEBUG="${DOWNKYI_DEBUG_INFO:-1}"
 export CARGO_INCREMENTAL=0
 export NSH_CACHE="$work_dir/cache/nsh"
+# NSH modules use NSH_HOME separately from the compiler's cache.
+export NSH_HOME="$NSH_CACHE"
 export XDG_CACHE_HOME="$work_dir/cache"
 export CLANG_MODULE_CACHE_PATH="$work_dir/cache/clang"
 export SWIFT_MODULE_CACHE_PATH="$work_dir/cache/swift"

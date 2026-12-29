@@ -40,6 +40,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             cover: true,
             subtitle: extras_only,
             danmaku: extras_only,
+            ..Default::default()
         };
         let prepared = engine.prepare(page.clone(), selection.clone()).await?;
         let (quality, codec) = if selection.has_media() {

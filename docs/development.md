@@ -19,6 +19,12 @@ cd downkyi
 
 `./scripts/build-ffmpeg` 下载并校验 FFmpeg 9.1 源码，在本地构建启用系统 zlib 的 Release 版 FFmpeg 和 ffprobe。仅做界面检查或运行界面测试时可以跳过此步。
 
+## 平台主题
+
+首次构建需要 Git 并能访问 GitHub。NSH 根据 [nsh.json](../nsh.json) 和 [nsh.lock](../nsh.lock) 安装 shadcn-nsh，开发脚本将模块缓存放在工作目录的 `cache/nsh/nshms`。不需要 npm。升级模块时同步更新锁文件和 [许可声明](../licenses)，并运行界面测试。
+
+[ui/theme.ts](../ui/theme.ts) 在应用和测试界面挂载前调用 `selectTheme(nativeTheme())`。平台决定控件样式，`setColorScheme` 独立控制明暗。分集行使用 NSH 的 `Select` 管理弹出菜单和键盘操作，shadcn-nsh 的 `Picker` 显示当前选项。显示文字由当前列表和语言直接计算，虚拟列表回收行时会同步更新。
+
 ## 界面语言
 
 桌面界面使用 NSH 的 `nsh/i18n` 和 [locales](../locales) 下的三语词条。新增文案时请同时提供 `zh`、`en` 和 `ja`，保持每种语言的占位符一致。默认跟随系统语言偏好，也可在设置里固定语言。偏好单独存入本地 Turso。离线互动播放器使用生成时选定的语言，跟随系统时采用浏览器的语言偏好。
@@ -65,6 +71,12 @@ work_dir="$(./scripts/dev root)"
 ./scripts/dev cargo run -p downkyi-core --example download -- '<视频地址>' "$work_dir/debug/media-demo" --exercise-controls
 ./scripts/dev cargo run -p downkyi-core --example download -- '<视频地址>' "$work_dir/debug/extras-demo" --extras-only
 ```
+
+### 传输与断点检查
+
+「通用」里的并行任务数控制调度器，重启后生效。「传输」里的单任务连接上限在任务开始或继续时读取。DASH 的音频和视频共享连接与限速额度，DURL 按片段顺序处理。总限速和单任务限速同时生效，保存后会更新正在传输的媒体流。
+
+检查续传时可先对大文件限速，暂停后重新启动应用，继续任务并核对最终文件。测试源应覆盖支持 Range 的服务器、没有强 ETag 的响应、忽略 Range 的响应和备用地址。没有强 ETag 时要重新比对已保存的内容，服务器忽略 Range 时会从头开始。合并前检查字节数，暂停后速度和预计剩余时间应消失。
 
 ## 代码结构
 

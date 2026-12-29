@@ -1,3 +1,4 @@
+import "./ui/theme";
 import { t } from "nsh/i18n";
 import { cleanup, effect, keymap, mount, signal, Text, View } from "nsh";
 import { Application, Menu, currentWindow, isAvailable } from "nsh/desktop";

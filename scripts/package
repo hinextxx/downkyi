@@ -56,6 +56,8 @@ mkdir -p "$resources/ffmpeg"
 cp "$ffmpeg_dir/bin/ffmpeg$suffix" "$ffmpeg_dir/bin/ffprobe$suffix" "$resources/ffmpeg/"
 cp "$ffmpeg_dir/LICENSE" "$resources/ffmpeg/LICENSE"
 cp "$repo_dir/LICENSE" "$repo_dir/THIRD-PARTY-NOTICES.md" "$resources/"
+mkdir -p "$resources/licenses"
+cp "$repo_dir"/licenses/*.txt "$resources/licenses/"
 cat > "$resources/ffmpeg/SOURCE.txt" <<'SOURCE'
 FFmpeg 9.1
 https://github.com/FFmpeg/FFmpeg/archive/refs/tags/n9.1.tar.gz

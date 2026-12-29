@@ -4,7 +4,9 @@ test("pauses, starts and retries individual tasks with inline directory and remo
   const app = await open("./tests/fixtures/task-workspace.tsx", { platform: "macos", locale: "zh-CN", width: 1100, height: 760 });
   await app.waitFor("role:progressbar[当前媒体下载进度：01 下载中]");
   expect(app.texts().map((text) => text.replaceAll("\u00a0", " "))).toContain("正在下载媒体 · 50% · 32.0 MB / 64.0 MB");
+  expect(app.texts()).toContain("2.0 MB/s · 剩余 00:16");
   await app.press("label:暂停：01 下载中");
+  expect(app.shows("2.0 MB/s · 剩余 00:16")).toBe(false);
   expect(app.texts()).toContain("pause:1 · 批量调用 0");
   await app.press("label:开始：01 下载中");
   expect(app.texts()).toContain("start:1 · 批量调用 0");

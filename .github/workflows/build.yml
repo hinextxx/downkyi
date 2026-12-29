@@ -97,17 +97,23 @@ jobs:
             ${{ runner.temp }}/downkyi/build/cargo
           key: cargo-${{ matrix.runner }}-${{ runner.arch }}-${{ env.RUSTUP_TOOLCHAIN }}-${{ env.NSH_VERSION }}-${{ hashFiles('Cargo.lock', '**/Cargo.toml') }}
 
+      - name: Cache pinned NSH modules
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/downkyi/cache/nsh/nshms/github.com
+          key: nshm-${{ runner.os }}-${{ env.NSH_VERSION }}-${{ hashFiles('nsh.lock') }}
+
       - name: Check Rust and TypeScript
         run: |
           ./scripts/dev cargo fetch --locked --target "${{ matrix.rust }}"
           ./scripts/dev check
-          git diff --exit-code -- Cargo.lock
+          git diff --exit-code -- Cargo.lock nsh.json nsh.lock
 
       - name: Build the UI
         run: ./scripts/dev build
 
-      # Every existing headless test opens a simulated macOS window. Compile
-      # that host once. Smoke-test the actual packaged runner on every OS.
+      # One headless host simulates macOS, Windows and Linux. Smoke-test
+      # the actual packaged runner on each OS below.
       - name: Run shared NSH UI tests
         if: matrix.target == 'macos-arm64'
         run: ./scripts/dev test

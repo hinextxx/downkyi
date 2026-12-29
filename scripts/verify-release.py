@@ -13,6 +13,10 @@ import zipfile
 from dmg import mounted
 
 
+NOTICES = ("LICENSE", "THIRD-PARTY-NOTICES.md", "ffmpeg/LICENSE", "licenses/Apache-2.0.txt",
+           "licenses/shadcn-nsh-LICENSE.txt", "licenses/shadcn-nsh-NOTICE.txt")
+
+
 def check_feed(data, config):
     feed = json.loads(data)
     for field in ("id", "version"):
@@ -35,7 +39,7 @@ def inspect(path, tag, config, updates):
             version = plistlib.loads((contents / "Info.plist").read_bytes())["CFBundleShortVersionString"]
             resources = contents / "Resources"
             check_feed((resources / "nsh/assets/nsh-updater.json").read_bytes(), config)
-            for name in ("LICENSE", "THIRD-PARTY-NOTICES.md", "ffmpeg/LICENSE"):
+            for name in NOTICES:
                 if not (resources / name).stat().st_size:
                     raise ValueError(f"Empty file in {path}: {name}")
             source = (resources / "ffmpeg/SOURCE.txt").read_bytes()
@@ -53,8 +57,8 @@ def inspect(path, tag, config, updates):
             version = json.loads(read("nsh/app.json"))["version"]
             check_feed(read("nsh/assets/nsh-updater.json"), config)
             source = read("ffmpeg/SOURCE.txt")
-            for name in ("DownKyi" + suffix, "nsh/bundle.nshc", "LICENSE", "THIRD-PARTY-NOTICES.md",
-                         "ffmpeg/LICENSE", "ffmpeg/ffmpeg" + suffix, "ffmpeg/ffprobe" + suffix):
+            for name in (*NOTICES, "DownKyi" + suffix, "nsh/bundle.nshc",
+                         "ffmpeg/ffmpeg" + suffix, "ffmpeg/ffprobe" + suffix):
                 entry = "DownKyi/" + name
                 size = archive.getinfo(entry).file_size if windows else archive.getmember(entry).size
                 if not size:

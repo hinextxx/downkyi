@@ -26,6 +26,15 @@ function progressText(task: TaskView) {
   return `${status} · ${percent}% · ${sizes}`;
 }
 
+function speedText(task: TaskView) {
+  const rate = bytes(task.speed) + "/s";
+  if (task.total <= task.received) return rate;
+  const seconds = Math.ceil((task.total - task.received) / task.speed);
+  const minutes = String(Math.floor(seconds / 60) % 60).padStart(2, "0");
+  const time = (seconds >= 3600 ? Math.floor(seconds / 3600) + ":" : "") + minutes + ":" + String(seconds % 60).padStart(2, "0");
+  return rate + " · " + t("prefs.eta", { time });
+}
+
 export function createQueueView() {
   return { query: signal(""), filter: signal("all"), collapsed: signal(new Set<string>()), oldestFirst: signal(false) };
 }
@@ -159,6 +168,9 @@ export function TaskWorkspace(props: {
             <Check label={task().title} lines={1} checked={marked().has(task().id)} disabled={bulkBusy()}
               onChange={() => marked.update((old) => toggleKey(old, task().id))} />
             <Text class="text-muted-foreground text-xs" style={{ numberOfLines: task().total > 0 ? 2 : 1 }}>{progressText(task())}</Text>
+            <If when={task().phase === "downloading" && task().speed > 0 && (!task().total || task().received < task().total)}>
+              <Text class="text-muted-foreground text-xs">{speedText(task())}</Text>
+            </If>
             <If when={task().total > 0}><DownloadProgress title={task().title} received={task().received} total={task().total} /></If>
             <If when={task().error}><Text class="text-destructive text-xs" style={{ numberOfLines: 1 }}>{coreText(task().error)}</Text></If>
           </View>

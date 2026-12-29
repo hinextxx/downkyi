@@ -195,9 +195,42 @@ pub struct Playback {
 }
 #[derive(Debug, Clone)]
 pub struct Subtitle {
+    pub ai: bool,
     pub language: String,
     pub label: String,
     pub url: String,
+}
+
+impl Subtitle {
+    fn locale(&self) -> String {
+        let lang = self
+            .language
+            .strip_prefix("ai-")
+            .unwrap_or(&self.language)
+            .to_lowercase();
+        match lang.as_str() {
+            "zh" | "zh-cn" | "zh-hans" | "zh-sg" => "zh-Hans".into(),
+            "zh-tw" | "zh-hk" | "zh-hant" | "zh-mo" => "zh-Hant".into(),
+            _ => lang.split('-').next().unwrap_or("").into(),
+        }
+    }
+}
+
+/// Keep all tracks by default. A preferred type falls back within the same language only.
+pub fn select_subtitles(mut tracks: Vec<Subtitle>, selection: &ContentSelection) -> Vec<Subtitle> {
+    if selection.subtitle_language != "all" {
+        tracks.retain(|t| t.locale() == selection.subtitle_language);
+    }
+    if selection.subtitle_type != "all" {
+        let ai = selection.subtitle_type == "ai";
+        let preferred: std::collections::HashSet<_> = tracks
+            .iter()
+            .filter(|t| t.ai == ai)
+            .map(Subtitle::locale)
+            .collect();
+        tracks.retain(|t| t.ai == ai || !preferred.contains(&t.locale()));
+    }
+    tracks
 }
 
 fn string(value: &Value, key: &str) -> String {
@@ -677,8 +710,16 @@ impl Bilibili {
             .map(|item| {
                 let raw = string(item, "subtitle_url");
                 let url = secure_resource_url(&raw)?;
+                let language = string(item, "lan");
                 Ok(Subtitle {
-                    language: string(item, "lan"),
+                    ai: number(item, "type") == 1
+                        || item
+                            .get("ai_type")
+                            .and_then(Value::as_u64)
+                            .unwrap_or_default()
+                            > 0
+                        || language.starts_with("ai-"),
+                    language,
                     label: string(item, "lan_doc"),
                     url,
                 })

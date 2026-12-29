@@ -147,3 +147,29 @@ test("handles a quality change in English without translating the source title",
   await app.press("Use best quality for all (2)");
   await app.waitFor("Added to downloads: 2");
 });
+
+test("uses saved preferences and captures batch overrides in the submitted plan", async () => {
+  const app = await open("./tests/fixtures/new-download.tsx", { platform: "macos", locale: "zh-CN", width: 1100, height: 900 });
+  await app.press("应用下载偏好");
+  await app.type("id:content-address", "part");
+  await app.press("解析内容");
+  await app.waitUntil(() => app.enabled("加入 1 个下载任务"));
+  expect(app.texts()).toContain("日本語");
+  expect(app.texts()).toContain("ASS");
+  await app.press("id:audio-preference"); await app.press("普通 AAC");
+  await app.press("id:subtitle-type"); await app.press("优先普通字幕");
+  await app.press("加入 1 个下载任务");
+  await app.waitFor("已加入 1 个任务");
+  expect(app.texts().join(" ")).toContain("p2:64:13:VA, aac/ja/standard/ass");
+});
+
+test("respects an explicit 4K preference when HDR and Dolby Vision are also offered", async () => {
+  const app = await open("./tests/fixtures/new-download.tsx", { platform: "macos", locale: "zh-CN", width: 1100, height: 900 });
+  await app.press("应用下载偏好");
+  await app.type("id:content-address", "4k");
+  await app.press("解析内容");
+  await app.waitUntil(() => app.enabled("加入 3 个下载任务"));
+  await app.press("加入 3 个下载任务");
+  await app.waitFor("已加入 3 个任务");
+  expect(app.texts().join(" ")).toContain("p1:120:13:VA");
+});

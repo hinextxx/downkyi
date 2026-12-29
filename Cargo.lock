@@ -669,7 +669,7 @@ dependencies = [
 
 [[package]]
 name = "downkyi-core"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "futures-util",
  "md-5",
@@ -1720,7 +1720,7 @@ dependencies = [
 
 [[package]]
 name = "nsh-app-downkyi"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "downkyi-core",
  "nsh-core",

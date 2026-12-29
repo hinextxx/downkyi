@@ -1,3 +1,4 @@
+import "../../ui/theme";
 import { Text, View, mount, signal } from "nsh";
 import type { TaskView } from "downkyi/native";
 import { TaskWorkspace, type TaskCommand } from "../../ui/task-workspace";
@@ -8,7 +9,7 @@ function Fixture() {
     id: String(i + 1), title: ["01 下载中", "02 已暂停", "03 失败", "04 已完成", "05 等待"][i] ?? `${String(i + 1).padStart(2, "0")} 分集标题`,
     phase: ["downloading", "paused", "failed", "completed", "queued"][i] ?? "paused",
     status: i === 0 ? "正在下载媒体" : "等待操作", error: i === 2 ? "连接已中断，检查点已保留，可以重试" : "",
-    received: i === 0 ? 32 * 1024 * 1024 : 0, total: i === 0 ? 64 * 1024 * 1024 : 0,
+    speed: i === 0 ? 2 * 1024 * 1024 : 0, received: i === 0 ? 32 * 1024 * 1024 : 0, total: i === 0 ? 64 * 1024 * 1024 : 0,
     group: "av123", groupTitle: "示例视频", quality: 80, outputDir: "/downloads/示例视频",
   })));
   const last = signal("无操作"), hold = signal(false), calls = signal(0);

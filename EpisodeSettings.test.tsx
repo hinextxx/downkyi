@@ -62,3 +62,21 @@ test("supports keyboard selection and retains choices when list cells are reused
   expect(app.shows("id:episode-quality-1")).toBe(true);
   expect(app.texts()).toContain("64:13 / 64:13 / 64:13 · 最后一集 80:7");
 }, 120_000); // Headless scrolling through 120 episodes in both directions can exceed 30s on CI.
+
+for (const [platform, theme] of [["macos", "apple"], ["windows", "winui"], ["linux", "nsh-gallery"]] as const) {
+  test(`uses the ${theme} theme on ${platform} and preserves choices in dark mode`, async () => {
+    const app = await open("./tests/fixtures/episode-settings.tsx", { platform, locale: "zh-CN", width: 840, height: 600, colorScheme: "light" });
+    expect(app.shows(`id:theme-${theme}`)).toBe(true);
+    const color = () => app.spanStyle("text:确认下载设置").color;
+    const light = color();
+    await app.press("id:series-quality");
+    await app.press("720P 高清");
+    await app.setColorScheme("dark");
+    await app.waitUntil(() => color() !== light);
+    expect(app.shows(`id:theme-${theme}`)).toBe(true);
+    expect(app.texts()).toContain("64:7 / 64:7 / 64:7 · 最后一集 64:7");
+    await app.press("id:series-format");
+    await app.press("AV1");
+    expect(app.texts()).toContain("64:13 / 64:13 / 64:13 · 最后一集 64:13");
+  });
+}

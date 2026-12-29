@@ -1,3 +1,5 @@
+import "../../ui/theme";
+import { currentTheme } from "shadcn-nsh/theme";
 import { mount, signal, Text, View } from "nsh";
 import type { QualityView } from "downkyi/native";
 import { Action } from "../../ui/controls";
@@ -18,7 +20,7 @@ function initialPlans(): EpisodePlan[] {
 }
 function Fixture() {
   const plans = signal(initialPlans()), disabled = signal(false), total = signal(120), video = signal(true);
-  return <View class="flex-1 min-h-0 p-6 gap-4 bg-background">
+  return <View testID={`theme-${currentTheme()}`} class="flex-1 min-h-0 p-6 gap-4 bg-background">
     <Text class="text-foreground text-lg font-semibold">确认下载设置</Text>
     <EpisodeSettings plans={plans()} totalEpisodes={total()} video={video()} disabled={disabled()} onChange={(next) => plans.set(next)} />
     <Text testID="confirmation" class="text-muted-foreground text-sm">{plans().slice(0, 3).map((p) => `${p.quality}:${p.codec}`).join(" / ")} · 最后一集 {plans()[plans().length - 1].quality}:{plans()[plans().length - 1].codec}</Text>

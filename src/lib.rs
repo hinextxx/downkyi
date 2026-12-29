@@ -23,6 +23,14 @@ pub struct Selection {
     pub subtitle: bool,
     /// Download danmaku.
     pub danmaku: bool,
+    /// Best available or preferred original audio codec.
+    pub audio_preference: String,
+    /// BCP 47 language or all.
+    pub subtitle_language: String,
+    /// All tracks, prefer human subtitles, or prefer AI.
+    pub subtitle_type: String,
+    /// Save ASS, XML, or both.
+    pub danmaku_format: String,
 }
 impl From<Selection> for model::ContentSelection {
     fn from(s: Selection) -> Self {
@@ -32,6 +40,25 @@ impl From<Selection> for model::ContentSelection {
             cover: s.cover,
             subtitle: s.subtitle,
             danmaku: s.danmaku,
+            audio_preference: s.audio_preference,
+            subtitle_language: s.subtitle_language,
+            subtitle_type: s.subtitle_type,
+            danmaku_format: s.danmaku_format,
+        }
+    }
+}
+impl From<model::ContentSelection> for Selection {
+    fn from(s: model::ContentSelection) -> Self {
+        Self {
+            video: s.video,
+            audio: s.audio,
+            cover: s.cover,
+            subtitle: s.subtitle,
+            danmaku: s.danmaku,
+            audio_preference: s.audio_preference,
+            subtitle_language: s.subtitle_language,
+            subtitle_type: s.subtitle_type,
+            danmaku_format: s.danmaku_format,
         }
     }
 }
@@ -109,9 +136,11 @@ pub struct TaskView {
     pub status: String,
     /// User-visible failure, if any.
     pub error: String,
-    /// Bytes received for the current component.
+    /// Recent media throughput in bytes per second, zero when inactive.
+    pub speed: f64,
+    /// Bytes received for the current media across tracks.
     pub received: f64,
-    /// Current component's total bytes.
+    /// Combined byte count, zero until all track sizes are known.
     pub total: f64,
     /// Requested quality.
     pub quality: u32,
@@ -131,6 +160,20 @@ pub struct BatchResultView {
 #[non_exhaustive]
 #[derive(Default, JsObject)]
 pub struct SettingsView {
+    /// Initial output and track selection for new downloads.
+    pub defaults: Selection,
+    /// Preferred video quality identifier, zero for best.
+    pub preferred_quality: u32,
+    /// Preferred video codec identifier, zero for automatic.
+    pub preferred_codec: u32,
+    /// Dynamic range preference for new downloads.
+    pub dynamic_range: String,
+    /// Combined connections for a download.
+    pub connections: u32,
+    /// Combined media throughput ceiling in KiB/s, zero for unlimited.
+    pub global_limit: u32,
+    /// Per-task throughput ceiling in KiB/s, zero for unlimited.
+    pub task_limit: u32,
     /// Default download directory.
     pub output_dir: String,
     /// Maximum simultaneous tasks, applied at next start.
@@ -220,6 +263,10 @@ fn task_view(t: &model::Task) -> TaskView {
         phase: t.phase.as_str().into(),
         status: t.status.clone(),
         error: t.error.clone(),
+        speed: t
+            .speed
+            .filter(|(last, _)| last.elapsed() < std::time::Duration::from_secs(3))
+            .map_or(0., |(_, rate)| rate as f64),
         received: t.received as f64,
         total: t.total as f64,
         quality: t.plan.quality,
@@ -239,6 +286,13 @@ fn projection(s: downkyi_core::engine::Snapshot<TaskView>) -> SnapshotView {
     SnapshotView {
         tasks: s.tasks,
         settings: SettingsView {
+            defaults: s.settings.defaults.into(),
+            preferred_quality: s.settings.preferred_quality,
+            preferred_codec: s.settings.preferred_codec,
+            dynamic_range: s.settings.dynamic_range,
+            connections: s.settings.connections,
+            global_limit: s.settings.global_limit,
+            task_limit: s.settings.task_limit,
             output_dir: s.settings.output_dir.to_string_lossy().into_owned(),
             max_downloads: s.settings.max_downloads as u32,
             group_by_title: s.settings.group_by_title,
@@ -400,6 +454,13 @@ impl Backend {
         let e = handle(&this)?;
         work(async move {
             e.save_settings(model::Settings {
+                defaults: settings.defaults.into(),
+                preferred_quality: settings.preferred_quality,
+                preferred_codec: settings.preferred_codec,
+                dynamic_range: settings.dynamic_range,
+                connections: settings.connections,
+                global_limit: settings.global_limit,
+                task_limit: settings.task_limit,
                 output_dir: settings.output_dir.into(),
                 max_downloads: settings.max_downloads as usize,
                 group_by_title: settings.group_by_title,

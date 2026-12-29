@@ -153,8 +153,43 @@ test("switches languages without losing edits, persists the preference, and retu
   await reopened.waitFor("Download settings");
   expect(reopened.value(field)).toBe("3");
   await reopened.press("id:language");
-  await reopened.press("System");
+  // The appearance radio is also named System. Choose the first language using the menu.
+  await reopened.keyboard.press("home");
+  await reopened.keyboard.press("enter");
   await reopened.waitFor("下载设置");
   await reopened.setLocaleSettings({ languages: ["ja-JP", "zh-CN"] });
   await reopened.waitFor("ダウンロード設定");
+}, 30000);
+
+test("stores valid transfer and output preferences, including keyboard selection", async () => {
+  const settings = async () => {
+    const app = await open("./App.tsx", { platform: "macos", locale: "zh-CN", width: 840, height: 600, reducedMotion: true });
+    await app.waitFor("暂无下载任务");
+    await app.press("设置");
+    await app.waitFor("下载设置");
+    return app;
+  };
+  const app = await settings();
+  await app.press("下载偏好");
+  await app.press("id:preferred-codec");
+  await app.press("HEVC");
+  await app.press("字幕");
+  await app.press("id:subtitle-language"); await app.press("日本語");
+  await app.press("传输");
+  await app.press("id:connections");
+  await app.keyboard.press("home"); await app.keyboard.press("enter");
+  await app.clear("id:task-limit"); await app.type("id:task-limit", "-2");
+  await app.press("保存设置");
+  await app.waitFor("限速必须是 0 至 1048576 的整数");
+  await app.clear("id:task-limit"); await app.type("id:task-limit", "512");
+  await app.press("保存设置"); await app.waitFor("已保存");
+  app.dispose();
+  const restored = await settings();
+  await restored.press("传输");
+  expect(restored.value("id:task-limit")).toBe("512");
+  expect(restored.texts()).toContain("1");
+  await restored.press("下载偏好");
+  expect(restored.texts()).toContain("HEVC");
+  expect(restored.texts()).toContain("日本語");
+  expect(restored.accessibility("role:checkbox[字幕]")?.checked).toBe("true");
 }, 30000);

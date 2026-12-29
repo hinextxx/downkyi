@@ -1,15 +1,20 @@
 import { coreText } from "./messages";
 import { t } from "nsh/i18n";
 import { createMotion, signal, Text, View, type JSX } from "nsh";
-import { Button, Checkbox, Input, Progress, Radio, RadioGroup, Select, Tab, Tabs } from "nsh/base";
+import { Progress, Select, Tab, Tabs } from "nsh/base";
+import { Button } from "shadcn-nsh/button";
+import { Checkbox } from "shadcn-nsh/checkbox";
+import { Input } from "shadcn-nsh/input";
+import { RadioGroup, RadioGroupItem } from "shadcn-nsh/radio-group";
+import { Picker } from "shadcn-nsh/select";
 import { controlFeedback, menuEnter } from "./motion";
 
-const control = "rounded-(--radius) px-3 py-2 focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50";
-
 export function Action(props: { label: string; onPress: () => void; disabled?: boolean; primary?: boolean; danger?: boolean; testID?: string; size?: "default" | "small"; accessibilityLabel?: string }) {
-  return <Button testID={props.testID} accessibilityLabel={props.accessibilityLabel} disabled={props.disabled} onPress={props.onPress}
-    class={`rounded-(--radius) focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 ${controlFeedback} ${props.size === "small" ? "px-2 py-1 items-center justify-center" : "px-3 py-2"} ${props.primary ? "bg-primary active:bg-primary/90" : "border border-border hover:bg-accent active:bg-muted"}`}>
-    <Text class={`${props.size === "small" ? "text-xs" : "text-sm"} ${props.primary ? "text-primary-foreground" : props.danger ? "text-destructive" : "text-foreground"}`}>{props.label}</Text>
+  // Keep destructive queue actions quiet until the native confirmation dialog.
+  return <Button testID={props.testID} accessibilityLabel={props.accessibilityLabel}
+    disabled={props.disabled} onPress={() => props.onPress()} size={props.size === "small" ? "sm" : "md"}
+    variant={props.primary ? "default" : props.danger ? "ghost" : "outline"}>
+    {props.danger ? <Text class="text-xs text-destructive">{props.label}</Text> : props.label}
   </Button>;
 }
 
@@ -18,23 +23,23 @@ export function Field(props: { label: string; value: string; onChange: (value: s
     <Text class="text-foreground text-sm">{props.label}</Text>
     <Input value={props.value} accessibilityLabel={props.label} testID={props.testID} disabled={props.disabled}
       placeholder={props.placeholder} masked={props.masked} multiline={props.multiline}
-      onChange={({ value }) => props.onChange(value)} onSubmit={props.onSubmit}
-      class={`${control} border border-input bg-background text-foreground text-sm`} />
+      onValueChange={(value) => props.onChange(value)} onSubmit={props.onSubmit} />
   </View>;
 }
 
 export function Check(props: { label: string; checked: boolean; onChange: (checked: boolean) => void; disabled?: boolean; lines?: number }) {
-  return <Checkbox accessibilityLabel={props.label} checked={props.checked} disabled={props.disabled} onChange={({ checked }) => props.onChange(checked)}
-    class="flex-row items-center gap-2 py-1 focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
-    indicatorClass="size-4 rounded-sm border border-input items-center justify-center checked:bg-primary checked:border-primary"
-    indicator={<Text class="text-primary-foreground text-xs">{props.checked ? "✓" : ""}</Text>}>
+  // Bind the mark directly so a recycled row never fades out the previous task's check.
+  return <Checkbox accessibilityLabel={props.label} checked={props.checked} disabled={props.disabled}
+    onCheckedChange={(value) => props.onChange(value)} class="py-1"
+    indicator={<Text class="text-primary-foreground text-xs font-semibold">{props.checked ? "✓" : ""}</Text>}>
     <Text class={`text-foreground text-sm ${props.lines ? "flex-1 min-w-0" : "shrink"}`} style={{ numberOfLines: props.lines }}>{props.label}</Text>
   </Checkbox>;
 }
 
 export function Choice(props: { label: string; value: string; items: { value: string; title: string }[]; onChange: (value: string) => void; disabled?: boolean; placeholder?: string; testID?: string }) {
   const open = signal(false), popup = createMotion();
-  const title = () => props.items.find((item) => item.value === props.value)?.title ?? props.placeholder ?? t("common.choose");
+  // Resolve against live data. Recycled episode cells can change both item set and locale.
+  const selected = () => props.items.find((item) => item.value === props.value);
   return <Select accessibilityLabel={props.label} placeholder={props.placeholder} value={props.value} items={props.items} disabled={props.disabled}
     onChange={({ value }) => { if (value !== null) props.onChange(value); }}
     onOpenChange={({ open: next }) => {
@@ -44,32 +49,31 @@ export function Choice(props: { label: string; value: string; items: { value: st
     popupStyle={popup.style}
     popupClass="rounded-(--radius) bg-popover border border-border p-1 shadow-lg"
     itemClass="rounded-sm px-3 py-2 text-sm text-popover-foreground focus:bg-accent selected:bg-muted"
-    trigger={<View testID={props.testID} class={`${control} ${controlFeedback} flex-row border border-input items-center gap-3 ${props.disabled ? "opacity-50" : open() ? "bg-accent" : "hover:bg-accent active:bg-muted"}`}>
-      <Text class="text-foreground text-sm flex-1">{title()}</Text><Text class="text-muted-foreground text-xs">⌄</Text>
-    </View>} />;
+    trigger={<Picker style={{ minWidth: 0 }} testID={props.testID} accessibilityLabel={props.label}
+      title={selected()?.title ?? props.placeholder ?? t("common.choose")} muted={!selected()}
+      open={open()} disabled={props.disabled} />} />;
 }
 
 export function Navigation(props: { children?: JSX.Element }) {
   return <Tabs class="flex-1 min-h-0 gap-2" indicatorClass="inset-x-0 rounded-(--radius) bg-muted">{props.children}</Tabs>;
 }
 
-export function OptionGroup(props: { children?: JSX.Element }) {
-  return <RadioGroup class="flex-row flex-wrap gap-2">{props.children}</RadioGroup>;
+export function SectionTabs(props: { children?: JSX.Element }) {
+  return <Tabs orientation="horizontal" class="flex-row gap-1" indicatorClass="inset-y-0 rounded-(--radius) bg-muted">{props.children}</Tabs>;
 }
 
-export function RadioOption(props: { label: string; checked: boolean; onSelect: () => void }) {
-  return <Radio checked={props.checked} onChange={props.onSelect}
-    class={`group flex-row items-center gap-2 rounded-(--radius) px-3 py-2 hover:bg-accent active:bg-muted focus-visible:ring-2 focus-visible:ring-ring ${controlFeedback}`}>
-    <View class="size-4 rounded-full border border-input items-center justify-center group-checked:border-primary">
-      <View class="size-2 rounded-full group-checked:bg-primary" />
-    </View>
-    <Text class="text-sm text-foreground">{props.label}</Text>
-  </Radio>;
+export function OptionGroup(props: { label: string; value: string; onChange: (value: string) => void; children?: JSX.Element }) {
+  return <RadioGroup accessibilityLabel={props.label} class="flex-row flex-wrap gap-4 py-1"
+    value={props.value} onValueChange={(value) => props.onChange(value)}>{props.children}</RadioGroup>;
+}
+
+export function RadioOption(props: { label: string; value: string }) {
+  return <RadioGroupItem value={props.value} accessibilityLabel={props.label}>{props.label}</RadioGroupItem>;
 }
 
 export function NavItem(props: { label: string; selected: boolean; onPress: () => void }) {
   return <Tab selected={props.selected} onPress={props.onPress}
-    class={`rounded-(--radius) px-3 py-2 active:bg-accent focus-visible:ring-2 focus-visible:ring-ring ${controlFeedback} ${props.selected ? "" : "hover:bg-accent"}`}>
+    class={`rounded-(--radius) px-3 py-2 active:bg-accent focus-visible:ring-2 focus-visible:ring-ring ${controlFeedback} ${props.selected ? "" : "hover:bg-accent/50"}`}>
     <Text class={props.selected ? "text-foreground text-sm font-semibold" : "text-muted-foreground text-sm"}>{props.label}</Text>
   </Tab>;
 }

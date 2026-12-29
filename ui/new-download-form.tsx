@@ -1,8 +1,9 @@
 import { t } from "nsh/i18n";
 import { coreText, qualityChanged } from "./messages";
 import { Text, View, signal } from "nsh";
-import type { ContentView, PreparedView, Selection } from "downkyi/native";
+import type { ContentView, PreparedView, Selection, SettingsView } from "downkyi/native";
 import { Action, Check, ErrorMessage, Field, Section } from "./controls";
+import { OutputOptions, defaultOutput, hasOutput, preferredVideo, type VideoDefaults } from "./download-options";
 import { EpisodeSettings, type EpisodePlan } from "./episode-settings";
 
 export interface DownloadApi {
@@ -28,7 +29,8 @@ export function createDownloadDraft() {
   return {
     address: signal(""), content: signal<ContentView | null>(null), rows: signal<EpisodePlan[]>([]), selected: signal(new Set<string>()),
     stage: signal<"idle" | "resolving" | "enqueueing">("idle"), added: signal<number | null>(null), failure: signal(""),
-    video: signal(true), audio: signal(true), cover: signal(false), subtitle: signal(false), danmaku: signal(false),
+    output: signal(defaultOutput()),
+    preferences: { preferredQuality: 0, preferredCodec: 0, dynamicRange: "auto" } as VideoDefaults,
     preparing: signal(0), pending: signal<Pending[]>([]), queue: Promise.resolve(),
     generation: 0, session: null as Availability | null, active: 0,
   };
@@ -97,27 +99,27 @@ export function PendingDownloads(props: { draft: DownloadDraft; api: DownloadApi
 }
 
 /** One form for selection, quality, format and submission; availability loads automatically. */
-export function NewDownloadForm(props: { api: DownloadApi; draft?: DownloadDraft; onEnqueued?: () => Promise<void> }) {
+export function NewDownloadForm(props: { api: DownloadApi; draft?: DownloadDraft; settings?: Pick<SettingsView, "defaults" | keyof VideoDefaults>; onEnqueued?: () => Promise<void> }) {
   // Draft identity is fixed for this surface; all editable fields below are signals.
   const draft = props.draft ?? createDownloadDraft();
-  const selection = (): Selection => ({ video: draft.video(), audio: draft.audio(), cover: draft.cover(), subtitle: draft.subtitle(), danmaku: draft.danmaku() });
-  const hasMedia = () => draft.video() || draft.audio();
-  const hasOutput = () => Object.values(selection()).some(Boolean);
+  const selection = draft.output;
+  const hasMedia = () => selection().video || selection().audio;
   const selectedRows = () => draft.rows().filter((row) => draft.selected().has(row.id));
   const pending = () => hasMedia() ? selectedRows().filter((row) => row.ready === false && !row.error).length : 0;
   const unavailable = () => hasMedia() && selectedRows().some((row) => !!row.error);
-  const downloadDisabled = () => draft.stage() !== "idle" || !draft.selected().size || !hasOutput() || pending() > 0 || unavailable() || (draft.video() && selectedRows().some((row) => !row.quality));
+  const downloadDisabled = () => draft.stage() !== "idle" || !draft.selected().size || !hasOutput(selection()) || pending() > 0 || unavailable() || (selection().video && selectedRows().some((row) => !row.quality));
 
   function updateRows() {
     const session = draft.session;
     if (!session) return;
     draft.rows.update((rows) => rows.map((row) => {
       const prepared = session.cache.get(row.id) ?? noMedia;
-      const chosen = prepared.qualities.find((q) => q.id === row.quality && q.codec === row.codec) ?? fallback(prepared.qualities, row.quality);
+      const chosen = prepared.qualities.find((q) => q.id === row.quality && q.codec === row.codec) ?? (row.quality
+        ? fallback(prepared.qualities, row.quality) : preferredVideo(prepared.qualities, draft.preferences));
       const ready = !hasMedia() || session.cache.has(row.id);
       const error = !hasMedia() ? "" : session.failures.get(row.id)
-        ?? (ready && draft.video() && !prepared.qualities.length ? "new.noVideo" : ready && draft.audio() && !prepared.audioAvailable ? "new.noAudio" : "");
-      const quality = chosen?.id ?? (ready && draft.video() ? 0 : row.quality);
+        ?? (ready && selection().video && !prepared.qualities.length ? "new.noVideo" : ready && selection().audio && !prepared.audioAvailable ? "new.noAudio" : "");
+      const quality = chosen?.id ?? (ready && selection().video ? 0 : row.quality);
       const codec = chosen?.codec ?? (quality ? row.codec : 0);
       return row.prepared === prepared && row.ready === ready && row.error === error && row.quality === quality && row.codec === codec
         ? row : { ...row, prepared, ready, error, quality, codec };
@@ -170,7 +172,15 @@ export function NewDownloadForm(props: { api: DownloadApi; draft?: DownloadDraft
         ? checked.has(previous.get(page.cid)?.id ?? "")
         : !content.preferredId || page.id === content.preferredId);
       draft.session = { cache: new Map(), inflight: new Set(), failures: new Map() };
-      if (content.interactive) draft.video.set(true);
+      if (!refreshing) {
+        const settings = props.settings;
+        if (settings) {
+          const { preferredQuality, preferredCodec, dynamicRange } = settings;
+          draft.preferences = { preferredQuality, preferredCodec, dynamicRange };
+        }
+        selection.set({ ...(settings?.defaults ?? defaultOutput()) });
+      }
+      if (content.interactive) selection.set({ ...selection(), video: true });
       draft.content.set(content);
       draft.selected.set(new Set(selected.map((page) => page.id)));
       draft.rows.set(content.pages.map((page) => {
@@ -187,9 +197,10 @@ export function NewDownloadForm(props: { api: DownloadApi; draft?: DownloadDraft
     draft.selected.update((old) => { const next = new Set(old); if (checked) next.add(id); else next.delete(id); return next; });
     clearFeedback(); pump();
   }
-  function output(key: "video" | "audio" | "cover" | "subtitle" | "danmaku", value: boolean) {
+  function output(patch: Partial<Selection>) {
     if (draft.stage() !== "idle") return;
-    draft[key].set(value); clearFeedback(); updateRows(); pump();
+    selection.set({ ...selection(), ...patch });
+    clearFeedback(); updateRows(); pump();
   }
   function retry(id: string) {
     if (draft.stage() !== "idle" || !draft.session) return;
@@ -222,25 +233,20 @@ export function NewDownloadForm(props: { api: DownloadApi; draft?: DownloadDraft
       </View>
     </Section>
     <If when={draft.preparing() > 0}><Text class="text-muted-foreground text-xs">{t("new.addingHint")}</Text></If>
-    <ErrorMessage text={draft.failure() || (draft.content() && !hasOutput() ? t("new.chooseOutput") : "")} />
+    <ErrorMessage text={draft.failure() || (draft.content() && !hasOutput(selection()) ? t("new.chooseOutput") : "")} />
     <If when={draft.added() !== null}><Text class="text-muted-foreground text-sm">{t("new.added", { count: draft.added() ?? 0 })}</Text></If>
     <If when={draft.content()}>{(content) => <>
-      <Text class="text-foreground font-semibold">{content().title}</Text>
+      <Text class="text-foreground font-semibold" style={{ numberOfLines: 2 }}>{content().title}</Text>
       <If when={content().interactive}><Text class="text-muted-foreground text-sm">{t("new.interactive")}</Text></If>
-      <View class="flex-row gap-4 flex-wrap">
-        <Check label={t("new.video")} checked={draft.video()} disabled={content().interactive || draft.stage() !== "idle"} onChange={(value) => output("video", value)} />
-        <Check label={t("new.audio")} checked={draft.audio()} disabled={draft.stage() !== "idle"} onChange={(value) => output("audio", value)} />
-        <Check label={t("new.cover")} checked={draft.cover()} disabled={draft.stage() !== "idle"} onChange={(value) => output("cover", value)} />
-        <Check label={t("new.comments")} checked={draft.danmaku()} disabled={draft.stage() !== "idle"} onChange={(value) => output("danmaku", value)} />
-        <Check label={t("new.subtitles")} checked={draft.subtitle()} disabled={draft.stage() !== "idle"} onChange={(value) => output("subtitle", value)} />
-      </View>
+      <OutputOptions value={selection()} change={output} disabled={draft.stage() !== "idle"} interactive={content().interactive}
+        muxed={selectedRows().length > 0 && selectedRows().every((row) => row.prepared.transport === "durl")} />
       <View class="flex-row flex-wrap gap-3 items-center">
         <Check label={t("new.selectAll")} checked={draft.selected().size === draft.rows().length} disabled={draft.stage() !== "idle"}
           onChange={(checked) => { draft.selected.set(checked ? new Set(draft.rows().map((row) => row.id)) : new Set()); clearFeedback(); pump(); }} />
         <Text class="text-muted-foreground text-sm">{t("new.selected", { count: draft.selected().size })}</Text>
         <If when={pending() > 0}><Text class="text-muted-foreground text-xs">{t("new.loading", { done: draft.selected().size - pending(), total: draft.selected().size })}</Text></If>
       </View>
-      <EpisodeSettings plans={draft.rows()} totalEpisodes={content().pages.length} selected={draft.selected()} video={draft.video()} disabled={draft.stage() !== "idle"}
+      <EpisodeSettings plans={draft.rows()} totalEpisodes={content().pages.length} selected={draft.selected()} video={selection().video} disabled={draft.stage() !== "idle"}
         onToggle={toggle} onRetry={retry} onChange={(rows) => draft.rows.set(rows)} />
       <View class="flex-row gap-3"><Action label={draft.stage() === "enqueueing" ? t("new.adding") : t("new.enqueue", { count: draft.selected().size })} primary disabled={downloadDisabled()} onPress={() => { void enqueue(); }} /></View>
     </>}</If>

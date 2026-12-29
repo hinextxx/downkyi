@@ -193,5 +193,6 @@
   "feedback.tool": {"zh":"无法启动内置 %{tool}，%{advice}（%{reason}）","en":"Couldn’t start the bundled %{tool}. %{advice} (%{reason})","ja":"同梱の %{tool} を起動できません。%{advice}（%{reason}）"},
   "feedback.missing": {"zh":"已输出可用内容；无%{items}","en":"Saved available files. Missing: %{items}","ja":"保存できたファイルのみ出力しました。不足項目：%{items}"},
   "feedback.segment": {"zh":"正在准备剧情片段 %{index} / %{total}","en":"Preparing scene %{index} / %{total}","ja":"シーンを準備中 %{index} / %{total}"},
-  "feedback.advice": {"zh":"%{message}。%{advice}","en":"%{message}. %{advice}","ja":"%{message}。%{advice}"}
+  "feedback.advice": {"zh":"%{message}。%{advice}","en":"%{message}. %{advice}","ja":"%{message}。%{advice}"},
+  "core.下载偏好无效": {"zh":"下载偏好无效","en":"Invalid download preferences.","ja":"ダウンロード設定が無効です。"}
 }

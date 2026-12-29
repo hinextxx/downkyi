@@ -13,13 +13,17 @@ pub fn now_ms() -> u64 {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
+#[serde(default, rename_all = "camelCase")]
 pub struct ContentSelection {
     pub video: bool,
     pub audio: bool,
     pub cover: bool,
     pub subtitle: bool,
     pub danmaku: bool,
+    pub audio_preference: String,
+    pub subtitle_language: String,
+    pub subtitle_type: String,
+    pub danmaku_format: String,
 }
 impl Default for ContentSelection {
     fn default() -> Self {
@@ -29,6 +33,10 @@ impl Default for ContentSelection {
             cover: false,
             subtitle: false,
             danmaku: false,
+            audio_preference: "best".into(),
+            subtitle_language: "all".into(),
+            subtitle_type: "all".into(),
+            danmaku_format: "both".into(),
         }
     }
 }
@@ -37,10 +45,28 @@ impl ContentSelection {
         self.video || self.audio
     }
     pub fn validate(&self) -> Result<()> {
+        if !matches!(
+            self.audio_preference.as_str(),
+            "best" | "flac" | "eac3" | "aac"
+        ) || !matches!(
+            self.subtitle_language.as_str(),
+            "all" | "zh-Hans" | "zh-Hant" | "en" | "ja" | "ko"
+        ) || !matches!(self.subtitle_type.as_str(), "all" | "standard" | "ai")
+            || !matches!(self.danmaku_format.as_str(), "both" | "xml" | "ass")
+        {
+            return Err(Error::Invalid("下载偏好无效".into()));
+        }
         if !(self.has_media() || self.cover || self.subtitle || self.danmaku) {
             return Err(Error::Invalid("至少选择一种下载内容".into()));
         }
         Ok(())
+    }
+    pub fn danmaku_formats(&self) -> &'static [&'static str] {
+        match self.danmaku_format.as_str() {
+            "xml" => &["xml"],
+            "ass" => &["ass"],
+            _ => &["xml", "ass"],
+        }
     }
     pub fn key(&self) -> String {
         format!(
@@ -144,8 +170,9 @@ impl DownloadPlan {
             paths.push(self.output_dir.join(format!("{}.jpg", self.stem)));
         }
         if self.selection.danmaku {
-            paths.push(self.output_dir.join(format!("{}.xml", self.stem)));
-            paths.push(self.output_dir.join(format!("{}.ass", self.stem)));
+            for ext in self.selection.danmaku_formats() {
+                paths.push(self.output_dir.join(format!("{}.{ext}", self.stem)));
+            }
         }
         // Subtitle tracks are a reserved file family, not guessed from current languages.
         if self.selection.subtitle {
@@ -216,6 +243,8 @@ pub struct Task {
     pub version: u64,
     pub created_at: u64,
     pub updated_at: u64,
+    #[serde(skip)]
+    pub speed: Option<(std::time::Instant, u64)>,
     pub received: u64,
     pub total: u64,
     pub status: String,
@@ -244,6 +273,7 @@ impl Task {
             version: 0,
             created_at: now_ms(),
             updated_at: now_ms(),
+            speed: None,
             received: 0,
             total: 0,
             status: "等待下载".into(),
@@ -266,6 +296,7 @@ impl Task {
         if !allowed {
             return Err(Error::Conflict("当前任务状态不允许此操作".into()));
         }
+        self.speed = None;
         self.phase = next;
         self.error.clear();
         self.updated_at = now_ms();
@@ -274,8 +305,15 @@ impl Task {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(default, rename_all = "camelCase")]
 pub struct Settings {
+    pub defaults: ContentSelection,
+    pub preferred_quality: u32,
+    pub preferred_codec: u32,
+    pub dynamic_range: String,
+    pub connections: u32,
+    pub global_limit: u32,
+    pub task_limit: u32,
     pub output_dir: PathBuf,
     pub max_downloads: usize,
     #[serde(default = "enabled")]
@@ -296,6 +334,13 @@ impl Default for Settings {
             output_dir: std::env::var_os("DOWNKYI_OUTPUT_DIR")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| data_dir().join("Media")),
+            defaults: ContentSelection::default(),
+            preferred_quality: 0,
+            preferred_codec: 0,
+            dynamic_range: "auto".into(),
+            connections: 8,
+            global_limit: 0,
+            task_limit: 0,
             max_downloads: 3,
             group_by_title: true,
             embed_cover: true,
