@@ -162,6 +162,57 @@ struct LoginSession {
     client: Client,
     jar: Arc<Jar>,
 }
+
+impl LoginSession {
+    async fn follow_callback(&self, raw: &str) -> Result<()> {
+        let mut url = Url::parse(raw).map_err(|_| Error::Protocol("登录回调地址不正确".into()))?;
+        let mut remaining = 5;
+        loop {
+            if url.scheme() != "https"
+                || url.port().is_some()
+                || !url.username().is_empty()
+                || url.password().is_some()
+            {
+                return Err(Error::Protocol("登录回调不是可信 HTTPS 地址".into()));
+            }
+            // The web login can end at the games SSO landing URL, either directly
+            // or via Location. Never request it or copy credentials from its query.
+            if url.host_str() == Some("passport.biligame.com")
+                && matches!(
+                    url.path(),
+                    "/x/passport-login/web/crossDomain" | "/crossDomain"
+                )
+            {
+                return Ok(());
+            }
+            if !is_bilibili(&url) {
+                return Err(Error::Protocol("登录回调不是可信 HTTPS 地址".into()));
+            }
+            if remaining == 0 {
+                return Err(Error::Protocol("登录回调跳转过多".into()));
+            }
+            remaining -= 1;
+            let response = self
+                .client
+                .get(url.clone())
+                .send()
+                .await?
+                .error_for_status()?;
+            if !response.status().is_redirection() {
+                return Ok(());
+            }
+            let location = response
+                .headers()
+                .get(reqwest::header::LOCATION)
+                .and_then(|v| v.to_str().ok())
+                .ok_or_else(|| Error::Protocol("登录跳转缺少地址".into()))?;
+            url = url
+                .join(location)
+                .map_err(|_| Error::Protocol("登录跳转地址不正确".into()))?;
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct Session {
@@ -436,7 +487,7 @@ impl Bilibili {
         sessions.insert(key.clone(), LoginSession { client, jar });
         Ok(QrLogin { key, url })
     }
-    pub async fn poll_qr(&self, key: &str) -> Result<(u32, Option<String>)> {
+    pub(crate) async fn poll_qr(&self, key: &str) -> Result<(u32, Option<String>)> {
         let session = self
             .qr_sessions
             .lock()
@@ -453,53 +504,26 @@ impl Bilibili {
         let data = required_data(response.json().await?)?;
         let code = data["code"]
             .as_u64()
-            .ok_or_else(|| Error::Protocol("二维码状态缺失".into()))? as u32;
+            .and_then(|code| u32::try_from(code).ok())
+            .ok_or_else(|| Error::Protocol("二维码状态缺失".into()))?;
         if code != 0 {
             if code == 86038 {
                 self.qr_sessions.lock().await.remove(key);
             }
             return Ok((code, None));
         }
+        self.qr_sessions.lock().await.remove(key);
         if let Some(raw) = data["url"].as_str().filter(|s| !s.is_empty()) {
-            let mut callback =
-                Url::parse(raw).map_err(|_| Error::Protocol("登录回调地址不正确".into()))?;
-            let mut finished = false;
-            for _ in 0..5 {
-                if !is_bilibili(&callback) {
-                    return Err(Error::Protocol("登录回调不是可信 HTTPS 地址".into()));
-                }
-                // The isolated cookie jar enforces host/domain/path scopes at every hop.
-                let response = session
-                    .client
-                    .get(callback.clone())
-                    .send()
-                    .await?
-                    .error_for_status()?;
-                if !response.status().is_redirection() {
-                    finished = true;
-                    break;
-                }
-                let location = response
-                    .headers()
-                    .get("location")
-                    .and_then(|v| v.to_str().ok())
-                    .ok_or_else(|| Error::Protocol("登录跳转缺少地址".into()))?;
-                callback = callback
-                    .join(location)
-                    .map_err(|_| Error::Protocol("登录跳转地址不正确".into()))?;
-            }
-            if !finished {
-                return Err(Error::Protocol("登录回调跳转过多".into()));
-            }
+            session.follow_callback(raw).await?;
         }
+        // Use only cookies scoped to the API. Engine::commit_login verifies them
+        // against /nav once before saving or replacing the current account.
         let nav = Url::parse("https://api.bilibili.com/x/web-interface/nav").unwrap();
         let cookie = session
             .jar
             .cookies(&nav)
             .and_then(|value| value.to_str().ok().map(str::to_owned))
             .ok_or_else(|| Error::Invalid("登录未返回可验证的 Cookie".into()))?;
-        self.validate_cookie(&cookie).await?;
-        self.qr_sessions.lock().await.remove(key);
         Ok((0, Some(cookie)))
     }
 
