@@ -194,5 +194,15 @@
   "feedback.missing": {"zh":"已输出可用内容；无%{items}","en":"Saved available files. Missing: %{items}","ja":"保存できたファイルのみ出力しました。不足項目：%{items}"},
   "feedback.segment": {"zh":"正在准备剧情片段 %{index} / %{total}","en":"Preparing scene %{index} / %{total}","ja":"シーンを準備中 %{index} / %{total}"},
   "feedback.advice": {"zh":"%{message}。%{advice}","en":"%{message}. %{advice}","ja":"%{message}。%{advice}"},
-  "core.下载偏好无效": {"zh":"下载偏好无效","en":"Invalid download preferences.","ja":"ダウンロード設定が無効です。"}
+  "core.下载偏好无效": {"zh":"下载偏好无效","en":"Invalid download preferences.","ja":"ダウンロード設定が無効です。"},
+  "core.系统凭据服务不可用": {"zh":"系统凭据服务不可用","en":"System credential store unavailable","ja":"資格情報ストアを利用できません"},
+  "core.无法读取系统登录凭据": {"zh":"无法读取系统登录凭据","en":"Could not read your saved login","ja":"保存したログイン情報を読み取れません"},
+  "core.无法保存系统登录凭据": {"zh":"无法保存系统登录凭据","en":"Could not save your login","ja":"ログイン情報を保存できません"},
+  "core.无法删除系统登录凭据": {"zh":"无法删除系统登录凭据","en":"Could not remove your saved login","ja":"保存したログイン情報を削除できません"},
+  "core.无效的空间或收藏夹编号": {"zh":"无效的空间或收藏夹编号","en":"Invalid creator or folder ID","ja":"投稿者またはフォルダの ID が無効です"},
+  "core.请打开具体的收藏夹后再复制链接": {"zh":"请打开具体的收藏夹后再复制链接","en":"Open a favorites folder before copying its link.","ja":"お気に入りフォルダを開いてからリンクをコピーしてください。"},
+  "core.列表已变化，请刷新": {"zh":"列表已变化，请刷新","en":"The list changed. Refresh and try again.","ja":"一覧が変更されました。更新してください。"},
+  "core.内容列表格式不正确": {"zh":"内容列表格式不正确","en":"Unexpected library response","ja":"コンテンツ一覧の形式が正しくありません"},
+  "core.请先登录 Bilibili": {"zh":"请先登录 Bilibili","en":"Sign in to Bilibili first.","ja":"先に Bilibili にログインしてください。"},
+  "core.Bilibili 暂时限制了访问，请稍后重试": {"zh":"Bilibili 暂时限制了访问，请稍后重试","en":"Bilibili has temporarily restricted access. Try again later.","ja":"Bilibili が一時的にアクセスを制限しています。しばらくしてから再試行してください。"}
 }

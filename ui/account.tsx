@@ -5,6 +5,17 @@ import { backend, error, perform, snapshot } from "./state";
 
 export function AccountPage() {
   const cookie = signal(""); const image = signal(""); const status = signal("");
+  const persistence = () => snapshot()?.session.persistence;
+  const notice = () => {
+    switch (persistence()) {
+      case "memory": return t("account.memory");
+      case "locked": return t("account.locked");
+      case "expired": return t("account.expired");
+      case "offline": return t("account.offline");
+      case "restoring": return t("library.restoring");
+      default: return "";
+    }
+  };
   let generation = 0;
   let timer: ReturnType<typeof setInterval> | undefined; let disposed = false; let polling = false;
   const stop = () => { generation++; image.set(""); if (timer !== undefined) clearInterval(timer); timer = undefined; };
@@ -17,7 +28,7 @@ export function AccountPage() {
       void backend.pollQr(qr.key).then(async (code) => {
         if (disposed || current !== generation) return;
         if (code === 0) { status.set(t("account.success")); stop(); await perform(async () => {}); }
-        else if (code === 86038) { status.set(t("account.expired")); stop(); }
+        else if (code === 86038) { status.set(t("account.qrExpired")); stop(); }
         else if (code === 86090) status.set(t("account.confirm"));
       }).catch((cause) => { if (!disposed && current === generation) { error.set(String(cause)); stop(); } }).finally(() => { polling = false; });
     }, 2000);
@@ -25,8 +36,9 @@ export function AccountPage() {
   return <Scroll class="flex-1"><View class="gap-6 max-w-3xl">
     <Section title={t("nav.account")}>
       <Text class="text-foreground">{snapshot()?.session.loggedIn ? t("account.signedIn", { name: snapshot()?.session.name ?? "" }) : t("account.signedOut")}</Text>
-      <View class="flex-row gap-3"><Action label={t("account.verify")} onPress={() => { void perform(() => backend.refreshSession()); }} />
-        <If when={snapshot()?.session.loggedIn}><Action label={t("account.logout")} onPress={() => { stop(); status.set(""); void perform(() => backend.logout()); }} /></If></View>
+      <If when={notice()}><Text class="text-muted-foreground text-sm">{notice()}</Text></If>
+      <View class="flex-row gap-3"><Action label={t("account.verify")} disabled={persistence() === "restoring"} onPress={() => { void perform(() => backend.refreshSession()); }} />
+        <If when={persistence() && persistence() !== "restoring"}><Action label={t("account.logout")} onPress={() => { stop(); status.set(""); cookie.set(""); void perform(() => backend.logout()); }} /></If></View>
     </Section>
     <Section title={t("account.qr")}>
       <View class="flex-row"><Action label={t("account.generate")} onPress={() => { void begin(); }} /></View>

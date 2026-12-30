@@ -59,7 +59,7 @@
   "new.missing": {"zh":"请输入内容链接或 BV / av 号","en":"Enter a link, BV ID or av ID.","ja":"リンクまたは BV・av 番号を入力してください。"},
   "new.noEpisodes": {"zh":"没有可下载分集","en":"No episodes available to download.","ja":"ダウンロード可能なエピソードがありません。"},
   "new.address": {"zh":"内容地址","en":"Video link or ID","ja":"動画リンクまたは ID"},
-  "new.paste": {"zh":"粘贴 Bilibili 链接、BV 或 av 号","en":"Paste a Bilibili link, BV ID or av ID","ja":"Bilibili のリンクまたは BV・av 番号を貼り付け"},
+  "new.paste": {"zh":"粘贴视频、UP 主空间、收藏夹链接或 BV / av 号","en":"Paste a video, creator or favorites link, or a BV/av ID","ja":"動画・投稿者・お気に入りの URL または BV・av 番号"},
   "new.resolving": {"zh":"正在解析…","en":"Loading…","ja":"解析中…"},
   "new.resolve": {"zh":"解析内容","en":"Get details","ja":"解析"},
   "new.addingHint": {"zh":"后台正在加入任务，可继续粘贴新地址。待确认项见下载任务。","en":"Adding downloads in the background. Paste another link or review pending items in Downloads.","ja":"バックグラウンドで追加中です。次のリンクを貼り付けられます。要確認の項目は「ダウンロード」に表示されます。"},

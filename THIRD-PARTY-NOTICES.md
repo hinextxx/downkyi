@@ -15,6 +15,7 @@ DownKyi Native 在 Rust 与 NSH 上重写了 [DownKyiCore](https://github.com/cr
 | [NSH](https://github.com/longbridge/nsh/tree/v0.11.1) | Rust 和 TSX 运行时、桌面宿主与基础控件 | Apache-2.0 |
 | [shadcn-nsh 0.33.2](https://github.com/aningdev/shadcn-nsh/tree/v0.33.2) | 平台主题、表单和按钮 | [MIT](licenses/shadcn-nsh-LICENSE.txt)、[上游归属和图标许可](licenses/shadcn-nsh-NOTICE.txt)、[Apache-2.0](licenses/Apache-2.0.txt) |
 | [Turso](https://github.com/tursodatabase/turso) | 本地嵌入式数据库 | MIT |
+| [keyring 3.6.3](https://docs.rs/keyring/3.6.3/keyring/) | Windows 和 Linux 的系统凭据存储 | MIT OR Apache-2.0 |
 | [FFmpeg 9.1](https://github.com/FFmpeg/FFmpeg/tree/n9.1) | 独立的 `ffmpeg` 与 `ffprobe` 可执行文件 | [FFmpeg 许可说明](https://github.com/FFmpeg/FFmpeg/blob/n9.1/LICENSE.md) |
 
 [Cargo.lock](Cargo.lock) 记录 Rust 工作区的依赖版本，[nsh.lock](nsh.lock) 锁定 NSH 模块的来源和提交。各依赖的许可声明可在对应软件包的清单或许可文件中查询。

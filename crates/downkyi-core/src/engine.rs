@@ -101,8 +101,23 @@ impl Engine {
                 value
             }
         };
+        let mut session = Session::default();
         let cookie = if store.get::<bool>("login.saved").await?.unwrap_or(false) {
-            crate::credentials::read(account.clone()).await?
+            match crate::credentials::read(account.clone()).await {
+                Ok(cookie) if !cookie.is_empty() => {
+                    session.persistence = "restoring".into();
+                    cookie
+                }
+                Ok(_) => {
+                    store.record_login(false).await?;
+                    String::new()
+                }
+                Err(_) => {
+                    // A locked vault must not prevent access to local downloads.
+                    session.persistence = "locked".into();
+                    String::new()
+                }
+            }
         } else {
             String::new()
         };
@@ -138,7 +153,7 @@ impl Engine {
             store: Mutex::new(store),
             tasks: Arc::new(RwLock::new(tasks)),
             settings: RwLock::new(settings),
-            session: RwLock::new(Session::default()),
+            session: RwLock::new(session),
             account,
             auth: Mutex::new(()),
             operations: RwLock::new(()),
@@ -207,6 +222,32 @@ impl Engine {
     }
     pub async fn resolve(&self, input: &str) -> Result<Content> {
         tokio::select! {_=self.shutdown.cancelled()=>Err(Error::Cancelled),result=self.bilibili.resolve(input)=>result}
+    }
+    pub async fn library_page(
+        &self,
+        kind: &str,
+        target: &str,
+        cursor: &str,
+    ) -> Result<crate::library::Page> {
+        let mid = self.session.read().await.mid.clone();
+        if mid.is_empty() && !matches!(kind, "folder" | "space") {
+            return Err(Error::Invalid("请先登录 Bilibili".into()));
+        }
+        let result = tokio::select! {
+            _=self.shutdown.cancelled()=>return Err(Error::Cancelled),
+            result=self.bilibili.library_page(kind,target,&mid,cursor)=>result,
+        };
+        let _auth = self.auth.lock().await;
+        if mid != self.session.read().await.mid {
+            return Err(Error::Cancelled);
+        }
+        if matches!(result, Err(Error::Api { code: -101, .. })) && !mid.is_empty() {
+            *self.session.write().await = Session {
+                persistence: "expired".into(),
+                ..Session::default()
+            };
+        }
+        result
     }
     pub async fn prepare(
         &self,
@@ -642,13 +683,32 @@ impl Engine {
             .unwrap_or(&cookie)
             .trim()
             .to_owned();
-        let session = tokio::select! {_=self.shutdown.cancelled()=>return Err(Error::Cancelled),session=self.bilibili.verify_cookie(&cookie)=>session?};
-        crate::credentials::write(self.account.clone(), Some(cookie.clone())).await?;
-        #[cfg(target_os = "macos")]
-        if let Err(e) = self.store.lock().await.record_login(true).await {
-            let _ = crate::credentials::write(self.account.clone(), None).await;
+        let mut session = tokio::select! {_=self.shutdown.cancelled()=>return Err(Error::Cancelled),session=self.bilibili.verify_cookie(&cookie)=>session?};
+        let saved =
+            match crate::credentials::write(self.account.clone(), Some(cookie.clone())).await {
+                Ok(()) => true,
+                Err(e) => {
+                    // Never silently switch back to a different saved account on restart.
+                    if self
+                        .store
+                        .lock()
+                        .await
+                        .get::<bool>("login.saved")
+                        .await?
+                        .unwrap_or(false)
+                    {
+                        return Err(e);
+                    }
+                    false
+                }
+            };
+        if let Err(e) = self.store.lock().await.record_login(saved).await {
+            if saved {
+                let _ = crate::credentials::write(self.account.clone(), None).await;
+            }
             return Err(e);
         }
+        session.persistence = if saved { "saved" } else { "memory" }.into();
         self.bilibili.set_cookie(cookie).await;
         self.bilibili.cancel_qr().await;
         *self.session.write().await = session.clone();
@@ -657,14 +717,45 @@ impl Engine {
     pub async fn refresh_session(&self) -> Result<Session> {
         let _operation = self.operation().await?;
         let _auth = self.auth.lock().await;
-        let session = tokio::select! {_=self.shutdown.cancelled()=>return Err(Error::Cancelled),session=self.bilibili.session()=>session?};
+        let state = self.session.read().await.persistence.clone();
+        if state == "locked" {
+            self.bilibili
+                .set_cookie(crate::credentials::read(self.account.clone()).await?)
+                .await;
+        }
+        let result = tokio::select! {_=self.shutdown.cancelled()=>return Err(Error::Cancelled),session=self.bilibili.session()=>session};
+        let mut session = match result {
+            Ok(s) => s,
+            Err(Error::Api { code: -101, .. } | Error::Invalid(_)) => Session {
+                persistence: "expired".into(),
+                ..Session::default()
+            },
+            Err(e) => {
+                if matches!(state.as_str(), "restoring" | "locked") {
+                    self.session.write().await.persistence = "offline".into();
+                }
+                return Err(e);
+            }
+        };
+        if session.logged_in {
+            session.persistence = if state == "memory" { "memory" } else { "saved" }.into();
+        }
         *self.session.write().await = session.clone();
         Ok(session)
     }
     pub async fn logout(&self) -> Result<()> {
         let _operation = self.operation().await?;
         let _auth = self.auth.lock().await;
-        crate::credentials::write(self.account.clone(), None).await?;
+        if self
+            .store
+            .lock()
+            .await
+            .get::<bool>("login.saved")
+            .await?
+            .unwrap_or(false)
+        {
+            crate::credentials::write(self.account.clone(), None).await?;
+        }
         self.store.lock().await.record_login(false).await?;
         self.bilibili.set_cookie(String::new()).await;
         self.bilibili.cancel_qr().await;

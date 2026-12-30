@@ -1,13 +1,15 @@
 import { t } from "nsh/i18n";
 import { coreText, qualityChanged } from "./messages";
 import { Text, View, signal } from "nsh";
-import type { ContentView, PreparedView, Selection, SettingsView } from "downkyi/native";
+import type { ContentView, LibraryItem, LibraryTarget, PreparedView, Selection, SettingsView } from "downkyi/native";
 import { Action, Check, ErrorMessage, Field, Section } from "./controls";
 import { OutputOptions, defaultOutput, hasOutput, preferredVideo, type VideoDefaults } from "./download-options";
 import { EpisodeSettings, type EpisodePlan } from "./episode-settings";
 
 export interface DownloadApi {
+  libraryTarget?(input: string): Promise<LibraryTarget>;
   resolve(input: string): Promise<ContentView>;
+  releasePages?(ids: string[]): Promise<void>;
   prepare(id: string, selection: Selection): Promise<PreparedView>;
   enqueue(id: string, selection: Selection, quality: number, codec: number): Promise<string>;
 }
@@ -27,15 +29,72 @@ function fallback(options: PreparedView["qualities"], requested: number) {
 /** Keep one draft outside the routed screen when it should survive navigation. */
 export function createDownloadDraft() {
   return {
+    sources: signal<LibraryItem[]>([]), resolved: signal(0), needsResolve: false,
+    skipped: signal<{ count: number; reason: string } | null>(null),
     address: signal(""), content: signal<ContentView | null>(null), rows: signal<EpisodePlan[]>([]), selected: signal(new Set<string>()),
     stage: signal<"idle" | "resolving" | "enqueueing">("idle"), added: signal<number | null>(null), failure: signal(""),
     output: signal(defaultOutput()),
     preferences: { preferredQuality: 0, preferredCodec: 0, dynamicRange: "auto" } as VideoDefaults,
     preparing: signal(0), pending: signal<Pending[]>([]), queue: Promise.resolve(),
+    handles: new Set<string>(), release: null as ((ids: string[]) => void) | null,
     generation: 0, session: null as Availability | null, active: 0,
   };
 }
 type DownloadDraft = ReturnType<typeof createDownloadDraft>;
+
+// An in-progress batch owns its handles until all enqueue requests settle.
+// Unselected parts (including whole seasons behind one history item) can then be released.
+function releaseUnused(draft: DownloadDraft) {
+  if (!draft.release || !draft.handles.size || draft.preparing()) return;
+  const keep = new Set(draft.pending().map((item) => item.id));
+  for (const page of draft.content()?.pages ?? []) keep.add(page.id);
+  const unused = [...draft.handles].filter((id) => !keep.has(id));
+  for (const id of unused) draft.handles.delete(id);
+  if (unused.length) draft.release(unused);
+}
+
+export function replaceInput(draft: DownloadDraft, value: string, sources: LibraryItem[] = []) {
+  draft.generation += 1; draft.session = null;
+  draft.sources.set(sources); draft.needsResolve = sources.length > 0;
+  draft.skipped.set(null); draft.resolved.set(0); draft.address.set(value);
+  draft.content.set(null); draft.rows.set([]); draft.selected.set(new Set());
+  draft.stage.set("idle"); draft.failure.set(""); draft.added.set(null);
+  releaseUnused(draft);
+}
+
+// Keep the native page handles so naming, series folders, download preferences
+// and task identity are the same as when the source link is entered by hand.
+async function resolveSources(draft: DownloadDraft, resolve: DownloadApi["resolve"], token: number): Promise<ContentView | null> {
+  const sources = draft.sources();
+  const pages: ContentView["pages"] = [], seen = new Set<string>();
+  let interactive = false, failures = 0, reason = "";
+  for (const source of sources) {
+    if (draft.generation !== token) return null;
+    try {
+      const content = await resolve(source.address);
+      if (draft.generation !== token) return null;
+      if (!content.pages.length) throw new Error("new.noEpisodes");
+      if (sources.length === 1) return content;
+      const members = content.pages.filter((p) => !content.preferredId || p.id === content.preferredId);
+      if (!members.length) throw new Error("new.noEpisodes");
+      for (const page of members) {
+        if (seen.has(page.cid)) continue;
+        seen.add(page.cid);
+        const title = page.title && page.title !== source.title ? source.title + " · " + page.title : source.title;
+        pages.push({ ...page, title, index: pages.length + 1 });
+      }
+      interactive ||= content.interactive;
+    } catch (cause) {
+      if (draft.generation !== token) return null;
+      failures++;
+      if (!reason) reason = source.title + " · " + coreText(errorText(cause));
+    }
+    draft.resolved.update((n) => n + 1);
+  }
+  if (!pages.length) throw new Error(reason || "new.noEpisodes");
+  if (failures) draft.skipped.set({ count: failures, reason });
+  return { interactive, pages, preferredId: "", cover: "", description: "", title: "" };
+}
 
 // The queue lives across tab changes. Each batch captures its own page keys and selection.
 function dispatch(draft: DownloadDraft, api: DownloadApi, items: Pending[], useBest: boolean, refresh?: () => Promise<void>) {
@@ -59,6 +118,7 @@ function dispatch(draft: DownloadDraft, api: DownloadApi, items: Pending[], useB
         draft.preparing.update((n) => n - 1);
       }
     }
+    releaseUnused(draft);
     try { await refresh?.(); } catch (cause) { failed.push(errorText(cause)); }
     return { added, failed };
   });
@@ -91,7 +151,7 @@ export function PendingDownloads(props: { draft: DownloadDraft; api: DownloadApi
           <If when={same().length > 1}>
             <Action label={(item().changed ? t("new.bestAll") : t("new.retryAll")) + " (" + same().length + ")"} size="small" onPress={() => retry(true)} />
           </If>
-          <Action label={t("new.skip")} size="small" onPress={() => draft.pending.update((old) => old.slice(1))} />
+          <Action label={t("new.skip")} size="small" onPress={() => { draft.pending.update((old) => old.slice(1)); releaseUnused(draft); }} />
         </View>
       </>}</If>
     </View>
@@ -99,9 +159,12 @@ export function PendingDownloads(props: { draft: DownloadDraft; api: DownloadApi
 }
 
 /** One form for selection, quality, format and submission; availability loads automatically. */
-export function NewDownloadForm(props: { api: DownloadApi; draft?: DownloadDraft; settings?: Pick<SettingsView, "defaults" | keyof VideoDefaults>; onEnqueued?: () => Promise<void> }) {
+export function NewDownloadForm(props: { api: DownloadApi; draft?: DownloadDraft; settings?: Pick<SettingsView, "defaults" | keyof VideoDefaults>; onEnqueued?: () => Promise<void>;
+  onLibrary?: (kind: "space" | "folder", id: string) => void; onBack?: () => void }) {
   // Draft identity is fixed for this surface; all editable fields below are signals.
   const draft = props.draft ?? createDownloadDraft();
+  const api = props.api;
+  if (api.releasePages) draft.release = (ids) => { void api.releasePages?.(ids).catch(() => {}); };
   const selection = draft.output;
   const hasMedia = () => selection().video || selection().audio;
   const selectedRows = () => draft.rows().filter((row) => draft.selected().has(row.id));
@@ -149,18 +212,30 @@ export function NewDownloadForm(props: { api: DownloadApi; draft?: DownloadDraft
   }
   function clearFeedback() { draft.failure.set(""); draft.added.set(null); }
   function changeAddress(value: string) {
-    draft.address.set(value); draft.generation += 1; draft.session = null;
-    draft.content.set(null); draft.rows.set([]); draft.selected.set(new Set()); draft.stage.set("idle"); clearFeedback();
+    replaceInput(draft, value);
   }
   async function resolve() {
     if (draft.stage() !== "idle") return;
     const input = draft.address().trim();
-    if (!input) { draft.failure.set("new.missing"); return; }
+    if (!input && !draft.sources().length) { draft.failure.set("new.missing"); return; }
     const token = ++draft.generation;
-    draft.stage.set("resolving"); clearFeedback();
+    const acquired: string[] = [];
+    async function fetchContent(address: string) {
+      const content = await api.resolve(address);
+      if (draft.release) for (const page of content.pages) acquired.push(page.id);
+      return content;
+    }
+    draft.stage.set("resolving"); clearFeedback(); draft.skipped.set(null); draft.resolved.set(0);
     try {
-      const content = await props.api.resolve(input);
+      const target = props.api.libraryTarget && props.onLibrary && !draft.sources().length
+        ? await props.api.libraryTarget(input) : null;
       if (token !== draft.generation) return;
+      if (target && (target.kind === "space" || target.kind === "folder")) {
+        props.onLibrary?.(target.kind, target.value);
+        return;
+      }
+      const content = draft.sources().length ? await resolveSources(draft, fetchContent, token) : await fetchContent(target?.value ?? input);
+      if (!content || token !== draft.generation) return;
       if (!content.pages.length) throw new Error("new.noEpisodes");
       // Rust issues fresh handles on every resolve. Match the old choices by CID.
       const old = draft.content();
@@ -168,9 +243,11 @@ export function NewDownloadForm(props: { api: DownloadApi; draft?: DownloadDraft
       const previous = new Map(old?.pages.map((page) => [page.cid, byId.get(page.id)]));
       const refreshing = content.pages.some((page) => previous.has(page.cid));
       const checked = draft.selected();
-      const selected = content.pages.filter((page) => refreshing
-        ? checked.has(previous.get(page.cid)?.id ?? "")
-        : !content.preferredId || page.id === content.preferredId);
+      const selected = content.pages.filter((page) => {
+        const prior = previous.get(page.cid);
+        if (prior) return checked.has(prior.id);
+        return (!refreshing || draft.sources().length > 1) && (!content.preferredId || page.id === content.preferredId);
+      });
       draft.session = { cache: new Map(), inflight: new Set(), failures: new Map() };
       if (!refreshing) {
         const settings = props.settings;
@@ -190,7 +267,11 @@ export function NewDownloadForm(props: { api: DownloadApi; draft?: DownloadDraft
       }));
       updateRows(); draft.stage.set("idle"); pump();
     } catch (cause) { if (token === draft.generation) draft.failure.set(errorText(cause)); }
-    finally { if (token === draft.generation && draft.stage() === "resolving") draft.stage.set("idle"); }
+    finally {
+      for (const id of acquired) draft.handles.add(id);
+      releaseUnused(draft);
+      if (token === draft.generation && draft.stage() === "resolving") draft.stage.set("idle");
+    }
   }
   function toggle(id: string, checked: boolean) {
     if (draft.stage() !== "idle") return;
@@ -224,19 +305,29 @@ export function NewDownloadForm(props: { api: DownloadApi; draft?: DownloadDraft
     }
   }
 
+  if (draft.needsResolve) { draft.needsResolve = false; void resolve(); }
   return <View class="flex-1 min-h-0 gap-3">
-    <Section title={t("nav.new")}>
+    <If when={draft.sources().length} else={<Section title={t("nav.new")}>
       <View class="flex-row items-end gap-3">
         <View class="flex-1"><Field label={t("new.address")} value={draft.address()} onChange={changeAddress}
           placeholder={t("new.paste")} onSubmit={() => { void resolve(); }} testID="content-address" /></View>
         <Action label={draft.stage() === "resolving" ? t("new.resolving") : t("new.resolve")} disabled={draft.stage() !== "idle"} onPress={() => { void resolve(); }} />
       </View>
-    </Section>
+    </Section>}>
+      <View class="flex-row gap-3 items-center">
+        <Action size="small" label={t("library.back")} onPress={() => props.onBack?.()} />
+        <Text class="flex-1 min-w-0 text-foreground text-sm" style={{ numberOfLines: 1 }}>{draft.stage() === "resolving"
+          ? t("library.loadingBatch", { done: draft.resolved(), count: draft.sources().length }) : t("library.from")}</Text>
+        <Action size="small" label={t("library.reload")} onPress={() => { void resolve(); }} disabled={draft.stage() !== "idle"} />
+      </View>
+    </If>
+    <If when={draft.skipped()}>{(skipped) => <Text class="text-destructive text-sm" style={{ numberOfLines: 2 }}>
+      {t("library.partial", { count: skipped().count, reason: skipped().reason })}</Text>}</If>
     <If when={draft.preparing() > 0}><Text class="text-muted-foreground text-xs">{t("new.addingHint")}</Text></If>
     <ErrorMessage text={draft.failure() || (draft.content() && !hasOutput(selection()) ? t("new.chooseOutput") : "")} />
     <If when={draft.added() !== null}><Text class="text-muted-foreground text-sm">{t("new.added", { count: draft.added() ?? 0 })}</Text></If>
     <If when={draft.content()}>{(content) => <>
-      <Text class="text-foreground font-semibold" style={{ numberOfLines: 2 }}>{content().title}</Text>
+      <Text class="text-foreground font-semibold" style={{ numberOfLines: 2 }}>{draft.sources().length > 1 ? t("library.batch", { count: draft.sources().length }) : content().title}</Text>
       <If when={content().interactive}><Text class="text-muted-foreground text-sm">{t("new.interactive")}</Text></If>
       <OutputOptions value={selection()} change={output} disabled={draft.stage() !== "idle"} interactive={content().interactive}
         muxed={selectedRows().length > 0 && selectedRows().every((row) => row.prepared.transport === "durl")} />
@@ -246,7 +337,7 @@ export function NewDownloadForm(props: { api: DownloadApi; draft?: DownloadDraft
         <Text class="text-muted-foreground text-sm">{t("new.selected", { count: draft.selected().size })}</Text>
         <If when={pending() > 0}><Text class="text-muted-foreground text-xs">{t("new.loading", { done: draft.selected().size - pending(), total: draft.selected().size })}</Text></If>
       </View>
-      <EpisodeSettings plans={draft.rows()} totalEpisodes={content().pages.length} selected={draft.selected()} video={selection().video} disabled={draft.stage() !== "idle"}
+      <EpisodeSettings plans={draft.rows()} totalEpisodes={content().pages.length} batch={draft.sources().length > 1} selected={draft.selected()} video={selection().video} disabled={draft.stage() !== "idle"}
         onToggle={toggle} onRetry={retry} onChange={(rows) => draft.rows.set(rows)} />
       <View class="flex-row gap-3"><Action label={draft.stage() === "enqueueing" ? t("new.adding") : t("new.enqueue", { count: draft.selected().size })} primary disabled={downloadDisabled()} onPress={() => { void enqueue(); }} /></View>
     </>}</If>

@@ -78,6 +78,13 @@ work_dir="$(./scripts/dev root)"
 
 检查续传时可先对大文件限速，暂停后重新启动应用，继续任务并核对最终文件。测试源应覆盖支持 Range 的服务器、没有强 ETag 的响应、忽略 Range 的响应和备用地址。没有强 ETag 时要重新比对已保存的内容，服务器忽略 Range 时会从头开始。合并前检查字节数，暂停后速度和预计剩余时间应消失。
 
+## 个人内容库和账号
+
+- [library.rs](../crates/downkyi-core/src/library.rs) 识别空间和收藏夹链接，读取各类列表并规范化视频、分 P 和剧集地址。观看历史使用接口返回的游标，过滤非视频项后仍可继续翻页。
+- [ui/library.tsx](../ui/library.tsx) 只在内存中维护当前页、筛选和勾选状态。切换账号时丢弃旧请求的结果。批量选集复用下载表单和任务队列。
+- [credentials.rs](../crates/downkyi-core/src/credentials.rs) 调用 macOS 钥匙串、Windows 凭据管理器或 Linux Secret Service。Turso 中的登录设置只保存随机凭据标识和保存状态。Linux 需要可用的桌面密钥环和会话 D-Bus 才能跨启动保留登录。
+- `./scripts/dev test Library.test.tsx` 使用隔离数据目录和模拟列表，覆盖分页、账号切换、过期、受限重试、批量选集和键盘导航。验证真实账号时，可用 `./scripts/dev app` 打开打包应用，使用工作目录下独立的 `debug/package-data`。登录后重启，确认能访问私人收藏夹，再退出账号并重启确认登录已清除。不要把 Cookie 写入用例或日志。
+
 ## 代码结构
 
 - [crates/downkyi-core](../crates/downkyi-core) 负责内容解析、下载调度、分段校验、媒体处理和持久化。
@@ -86,10 +93,10 @@ work_dir="$(./scripts/dev root)"
 
 ## 持续集成与发布
 
-[Build desktop](../.github/workflows/build.yml) 在 Apple Silicon、Intel Mac、Windows x64 和 Linux x64 上分别检查 Rust 与 TypeScript 并构建界面。现有 NSH 无界面测试均模拟 macOS，在 Apple Silicon 上运行一次。推送到 `main` 和手动运行还会在四个平台上分别从源码构建媒体工具、打包并启动包内的应用，验证本地数据库初始化和视频读写。各平台独立缓存 Cargo 和媒体工具。Artifacts 保留 14 天。
+[Build desktop](../.github/workflows/build.yml) 在 Apple Silicon、Intel Mac、Windows x64 和 Linux x64 上分别检查 Rust 与 TypeScript 并构建界面。NSH 无界面测试在 Apple Silicon 上模拟 macOS、Windows 和 Linux 的交互。推送到 `main` 和手动运行还会在四个平台上分别从源码构建媒体工具、打包并启动包内的应用，验证本地数据库初始化和视频读写。各平台独立缓存 Cargo 和媒体工具。Artifacts 保留 14 天。
 
 - Intel Mac 构建 FFmpeg 需要新版 NASM。
-- Linux 使用 Ubuntu 24.04，依赖 GTK 4、Clang、NASM 和 zlib，启动检查使用 Xvfb。
+- Linux 使用 Ubuntu 24.04，依赖 GTK 4、Clang、NASM、zlib 和 `libdbus-1-dev`，启动检查使用 Xvfb。
 - Windows 使用 MSVC 编译应用，Git Bash 执行项目脚本，MSYS2 UCRT64 编译静态链接的媒体工具。打包需要 Python 3。
 - 设置 `DOWNKYI_SMOKE_TEST=1` 后运行 `./scripts/dev package` 可重复解压启动检查。具体依赖和命令见工作流。
 

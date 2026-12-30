@@ -5,6 +5,7 @@ mod credentials;
 pub mod danmaku;
 pub mod engine;
 mod interactive;
+pub mod library;
 pub mod media;
 pub mod model;
 pub mod pacing;

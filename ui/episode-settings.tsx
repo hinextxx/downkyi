@@ -23,7 +23,7 @@ function commonValue(plans: EpisodePlan[], field: "quality" | "codec") {
 }
 
 /** Confirms whole-series defaults and optional per-episode overrides. */
-export function EpisodeSettings(props: { plans: EpisodePlan[]; totalEpisodes: number; video: boolean; disabled?: boolean; onChange: (plans: EpisodePlan[]) => void; selected?: Set<string>; onToggle?: (id: string, checked: boolean) => void; onRetry?: (id: string) => void }) {
+export function EpisodeSettings(props: { plans: EpisodePlan[]; totalEpisodes: number; batch?: boolean; video: boolean; disabled?: boolean; onChange: (plans: EpisodePlan[]) => void; selected?: Set<string>; onToggle?: (id: string, checked: boolean) => void; onRetry?: (id: string) => void }) {
   const enter = createMotion({ enter: panelEnter });
   const isSelected = (id: string) => !props.selected || props.selected.has(id);
   const selected = computed(() => props.plans.filter((p) => isSelected(p.id)));
@@ -32,7 +32,7 @@ export function EpisodeSettings(props: { plans: EpisodePlan[]; totalEpisodes: nu
   const common = computed(() => loading() || failed() ? [] : commonQualities(selected()));
   const sharedQuality = () => commonValue(selected(), "quality");
   const sharedCodec = () => commonValue(selected(), "codec");
-  const scope = () => selected().length === props.totalEpisodes ? t("episode.all") : t("episode.selected");
+  const scope = () => selected().length === props.totalEpisodes ? (props.batch ? t("library.all") : t("episode.all")) : t("episode.selected");
   const placeholder = (plan: EpisodePlan) => !isSelected(plan.id) ? t("episode.none") : plan.error ? t("episode.unavailable") : plan.ready === false ? t("episode.loading") : t("common.choose");
 
   function setAllQuality(value: string) {

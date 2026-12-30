@@ -195,6 +195,49 @@ pub struct SessionView {
     pub logged_in: bool,
     /// Account display name.
     pub name: String,
+    /// Public user ID, also scopes in-memory library results.
+    pub mid: String,
+    /// Persistence and restoration state, never the credential.
+    pub persistence: String,
+}
+/// A validated navigation target or expanded media address.
+#[non_exhaustive]
+#[derive(Default, JsObject)]
+pub struct LibraryTarget {
+    /// Content, space or folder.
+    pub kind: String,
+    /// Numeric ID for library targets, media address otherwise.
+    pub value: String,
+}
+/// Display data for a library row. No remote action URLs or cookies.
+#[non_exhaustive]
+#[derive(Default, JsObject)]
+pub struct LibraryItem {
+    /// Validated content identifier or numeric folder ID.
+    pub address: String,
+    /// Original media or folder title.
+    pub title: String,
+    /// Creator or follow progress.
+    pub author: String,
+    /// Episode or current part name.
+    pub detail: String,
+    /// Number of items in a folder.
+    pub count: u32,
+    /// Watched seconds, negative for completed.
+    pub progress: i32,
+    /// Duration in seconds.
+    pub duration: u32,
+}
+/// A page of the current account's library or a shared feed.
+#[non_exhaustive]
+#[derive(Default, JsObject)]
+pub struct LibraryPageView {
+    /// Remote folder name when available.
+    pub title: String,
+    /// Playable items or folders.
+    pub items: Vec<LibraryItem>,
+    /// Cursor for the next request, empty at the end.
+    pub next: String,
 }
 /// One coherent application projection.
 #[non_exhaustive]
@@ -303,6 +346,8 @@ fn projection(s: downkyi_core::engine::Snapshot<TaskView>) -> SnapshotView {
         session: SessionView {
             logged_in: s.session.logged_in,
             name: s.session.name,
+            mid: s.session.mid,
+            persistence: s.session.persistence,
         },
     }
 }
@@ -341,6 +386,50 @@ impl Backend {
         work(async move { Ok(engine.project(task_view).await) })
             .await
             .map(projection)
+    }
+    /// Classify links in Rust using the same URL validation as the media resolver.
+    pub async fn library_target(
+        this: Instance<Self>,
+        input: String,
+    ) -> Result<LibraryTarget, String> {
+        let engine = handle(&this)?;
+        work(async move {
+            let expanded = engine.bilibili.expand_link(&input).await?;
+            let (kind, value) =
+                downkyi_core::library::target(&expanded)?.unwrap_or(("content", expanded));
+            Ok(LibraryTarget {
+                kind: kind.into(),
+                value,
+            })
+        })
+        .await
+    }
+    /// Load a read-only page using the authenticated native session.
+    pub async fn library_page(
+        this: Instance<Self>,
+        kind: String,
+        target: String,
+        cursor: String,
+    ) -> Result<LibraryPageView, String> {
+        let engine = handle(&this)?;
+        let page = work(async move { engine.library_page(&kind, &target, &cursor).await }).await?;
+        Ok(LibraryPageView {
+            title: page.title,
+            next: page.next,
+            items: page
+                .items
+                .into_iter()
+                .map(|r| LibraryItem {
+                    address: r.address,
+                    title: r.title,
+                    author: r.author,
+                    detail: r.detail,
+                    count: r.count,
+                    progress: r.progress,
+                    duration: r.duration,
+                })
+                .collect(),
+        })
     }
     /// Resolves a Bilibili content address or identity.
     pub async fn resolve(this: Instance<Self>, input: String) -> Result<ContentView, String> {
@@ -381,6 +470,15 @@ impl Backend {
             description: content.description,
             pages,
         })
+    }
+    /// Discard handles no longer used by the form or by a queued retry.
+    pub async fn release_pages(this: Instance<Self>, ids: Vec<String>) -> Result<(), String> {
+        this.with_mut(|backend| {
+            for id in ids {
+                backend.pages.remove(&id);
+            }
+        });
+        Ok(())
     }
     /// Queries available quality choices only when media was requested.
     pub async fn prepare(

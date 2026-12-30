@@ -1,8 +1,12 @@
 use crate::{Error, Result};
 
 // Only a random account identifier is persisted in Turso.
-#[cfg(target_os = "macos")]
 const SERVICE: &str = "app.downkyi.native.bilibili";
+
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+fn entry(account: &str) -> Result<keyring::Entry> {
+    keyring::Entry::new(SERVICE, account).map_err(|_| Error::Invalid("系统凭据服务不可用".into()))
+}
 
 pub async fn read(account: String) -> Result<String> {
     if account.is_empty() {
@@ -19,7 +23,17 @@ pub async fn read(account: String) -> Result<String> {
     })
     .await
     .map_err(|_| Error::Invalid("读取系统钥匙串失败".into()))?;
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    return tokio::task::spawn_blocking(move || match entry(&account)?.get_secret() {
+        Ok(bytes) => {
+            String::from_utf8(bytes).map_err(|_| Error::Invalid("无法读取系统登录凭据".into()))
+        }
+        Err(keyring::Error::NoEntry) => Ok(String::new()),
+        Err(_) => Err(Error::Invalid("无法读取系统登录凭据".into())),
+    })
+    .await
+    .map_err(|_| Error::Invalid("系统凭据服务不可用".into()))?;
+    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
     Ok(String::new())
 }
 
@@ -49,10 +63,35 @@ pub async fn write(account: String, cookie: Option<String>) -> Result<()> {
     })
     .await
     .map_err(|_| Error::Invalid("更新系统钥匙串失败".into()))?;
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    return tokio::task::spawn_blocking(move || {
+        let entry = entry(&account)?;
+        match cookie {
+            Some(value) => {
+                entry
+                    .set_secret(value.as_bytes())
+                    .map_err(|_| Error::Invalid("无法保存系统登录凭据".into()))?;
+                if entry.get_secret().ok().as_deref() != Some(value.as_bytes()) {
+                    let _ = entry.delete_credential();
+                    return Err(Error::Invalid("无法保存系统登录凭据".into()));
+                }
+                Ok(())
+            }
+            None => match entry.delete_credential() {
+                Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+                Err(_) => Err(Error::Invalid("无法删除系统登录凭据".into())),
+            },
+        }
+    })
+    .await
+    .map_err(|_| Error::Invalid("系统凭据服务不可用".into()))?;
+    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
     {
-        // Other platforms retain the authenticated session only in process memory.
-        let _ = (account, cookie);
-        Ok(())
+        let _ = account;
+        if cookie.is_some() {
+            Err(Error::Invalid("系统凭据服务不可用".into()))
+        } else {
+            Ok(())
+        }
     }
 }

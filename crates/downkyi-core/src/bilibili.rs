@@ -26,7 +26,7 @@ pub enum ContentRef {
     CourseSeason(String),
 }
 
-fn share_link(input: &str) -> Result<Option<Url>> {
+pub(crate) fn share_link(input: &str) -> Result<Option<Url>> {
     if input.len() > 8192 {
         return Err(Error::Invalid("链接过长".into()));
     }
@@ -169,6 +169,8 @@ pub struct Session {
     pub name: String,
     pub avatar: String,
     pub mid: String,
+    #[serde(default)]
+    pub persistence: String,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -233,7 +235,7 @@ pub fn select_subtitles(mut tracks: Vec<Subtitle>, selection: &ContentSelection)
     tracks
 }
 
-fn string(value: &Value, key: &str) -> String {
+pub(crate) fn string(value: &Value, key: &str) -> String {
     match &value[key] {
         Value::String(s) => s.clone(),
         Value::Number(n) => n.to_string(),
@@ -387,6 +389,7 @@ impl Bilibili {
             name: string(&data, "uname"),
             avatar: string(&data, "face"),
             mid: string(&data, "mid"),
+            persistence: String::new(),
         })
     }
     pub async fn verify_cookie(&self, cookie: &str) -> Result<Session> {
@@ -500,7 +503,7 @@ impl Bilibili {
         Ok((0, Some(cookie)))
     }
 
-    pub async fn resolve(&self, input: &str) -> Result<Content> {
+    pub async fn expand_link(&self, input: &str) -> Result<String> {
         let mut input = input.trim().to_owned();
         if let Some(short) = share_link(&input)?
             && short.host_str() == Some("b23.tv")
@@ -535,6 +538,11 @@ impl Bilibili {
             }
             input = dest.to_string();
         }
+        Ok(input)
+    }
+
+    pub async fn resolve(&self, input: &str) -> Result<Content> {
+        let input = self.expand_link(input).await?;
         let reference = parse_ref(&input)?;
         let (path, key, id, kind, signed) = match reference {
             ContentRef::Video(id) => ("/x/web-interface/wbi/view", "bvid", id, "video", true),
