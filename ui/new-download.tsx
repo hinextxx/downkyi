@@ -55,6 +55,7 @@ export function Sidebar(props: { workspace: Workspace }) {
         <NavItem label={t("library.history")} selected={libraryActive("history")} onPress={() => showLibrary("history")} />
         <NavItem label={t("library.follows")} selected={libraryActive("anime")} onPress={() => showLibrary("anime")} />
         <View class="flex-1" />
+        <NavItem label={t("tools.title")} selected={page() === "tools"} onPress={() => page.set("tools")} />
         <NavItem label={t("nav.account")} selected={props.workspace.inAccount()} onPress={() => page.set("account")} />
         <NavItem label={t("nav.settings")} selected={page() === "settings"} onPress={() => page.set("settings")} />
       </Navigation>

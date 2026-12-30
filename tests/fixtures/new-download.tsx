@@ -50,7 +50,7 @@ function Fixture() {
       if (holdSubmit()) await new Promise<void>((resolve) => submitReleases.push(resolve));
       if (expired() && id !== "p3" && attempt === 1) throw new Error("所选画质或编码已不可用，请重新选择");
       if (failSubmit() && id === "p2" && attempt === 1) throw new Error("输出位置已被占用");
-      submitted.update((old) => [...old, `${id}:${quality}:${codec}:${selection.video ? "V" : ""}${selection.audio ? "A" : ""}${selection.cover ? "C" : ""}`]);
+      submitted.update((old) => [...old, `${id}:${quality}:${codec}:${selection.video ? "V" : ""}${selection.audio ? "A" : ""}${selection.cover ? "C" : ""}${selection.nfo ? "N" : ""}`]);
       if (custom()) submitted.update((old) => [...old, [selection.audioPreference, selection.subtitleLanguage, selection.subtitleType, selection.danmakuFormat].join("/")]);
       return id;
     },

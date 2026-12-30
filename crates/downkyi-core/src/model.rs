@@ -20,6 +20,7 @@ pub struct ContentSelection {
     pub cover: bool,
     pub subtitle: bool,
     pub danmaku: bool,
+    pub nfo: bool,
     pub audio_preference: String,
     pub subtitle_language: String,
     pub subtitle_type: String,
@@ -33,6 +34,7 @@ impl Default for ContentSelection {
             cover: false,
             subtitle: false,
             danmaku: false,
+            nfo: false,
             audio_preference: "best".into(),
             subtitle_language: "all".into(),
             subtitle_type: "all".into(),
@@ -56,7 +58,7 @@ impl ContentSelection {
         {
             return Err(Error::Invalid("下载偏好无效".into()));
         }
-        if !(self.has_media() || self.cover || self.subtitle || self.danmaku) {
+        if !(self.has_media() || self.cover || self.subtitle || self.danmaku || self.nfo) {
             return Err(Error::Invalid("至少选择一种下载内容".into()));
         }
         Ok(())
@@ -70,17 +72,18 @@ impl ContentSelection {
     }
     pub fn key(&self) -> String {
         format!(
-            "{}{}{}{}{}",
+            "{}{}{}{}{}{}",
             self.video as u8,
             self.audio as u8,
             self.danmaku as u8,
             self.subtitle as u8,
-            self.cover as u8
+            self.cover as u8,
+            if self.nfo { "N" } else { "" }
         )
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ContentPage {
     pub cid: String,
@@ -95,6 +98,12 @@ pub struct ContentPage {
     #[serde(default)]
     pub total_episodes: u32,
     pub duration: u64,
+    #[serde(default)]
+    pub author: String,
+    #[serde(default)]
+    pub published: String,
+    #[serde(default)]
+    pub description: String,
     pub cover: String,
 }
 
@@ -106,10 +115,13 @@ impl ContentPage {
             &self.content_title
         }
     }
+    pub fn number(&self) -> String {
+        let width = self.total_episodes.max(self.index).to_string().len();
+        format!("{:0width$}", self.index)
+    }
     pub fn file_stem(&self) -> String {
         if self.total_episodes > 1 {
-            let width = self.total_episodes.max(self.index).to_string().len();
-            format!("{:0width$} {}", self.index, safe_filename(&self.title))
+            format!("{} {}", self.number(), safe_filename(&self.title))
         } else {
             safe_filename(self.content_name())
         }
@@ -168,6 +180,9 @@ impl DownloadPlan {
         }
         if self.selection.cover {
             paths.push(self.output_dir.join(format!("{}.jpg", self.stem)));
+        }
+        if self.selection.nfo {
+            paths.push(self.output_dir.join(format!("{}.nfo", self.stem)));
         }
         if self.selection.danmaku {
             for ext in self.selection.danmaku_formats() {
@@ -307,6 +322,7 @@ impl Task {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Settings {
+    pub naming_template: String,
     pub defaults: ContentSelection,
     pub preferred_quality: u32,
     pub preferred_codec: u32,
@@ -335,6 +351,7 @@ impl Default for Settings {
                 .map(PathBuf::from)
                 .unwrap_or_else(|| data_dir().join("Media")),
             defaults: ContentSelection::default(),
+            naming_template: String::new(),
             preferred_quality: 0,
             preferred_codec: 0,
             dynamic_range: "auto".into(),

@@ -1,5 +1,11 @@
 {
   "_version": 2,
+  "core.命名模板无效，请检查字段和目录层级": {"zh":"命名模板无效，请检查字段和目录层级","en":"Invalid template. Check the fields and folder structure.","ja":"テンプレートの項目とフォルダ階層を確認してください。"},
+  "core.请选择本地媒体文件": {"zh":"请选择本地媒体文件","en":"Select a local media file.","ja":"ローカルのメディアファイルを選択してください。"},
+  "core.媒体缺少所需的视频或音频轨道": {"zh":"媒体缺少所需的视频或音频轨道","en":"A required video or audio track is missing.","ja":"必要な映像または音声トラックがありません。"},
+  "core.请选择 MP4 或 MKV": {"zh":"请选择 MP4 或 MKV","en":"Choose MP4 or MKV.","ja":"MP4 または MKV を選択してください。"},
+  "core.请选择输出文件夹": {"zh":"请选择输出文件夹","en":"Choose an output folder.","ja":"出力フォルダを選択してください。"},
+  "core.媒体工具正在运行": {"zh":"媒体工具正在运行","en":"A media tool is already running.","ja":"メディアツールが実行中です。"},
   "core.1080P 60帧": {"zh":"1080P 60帧","en":"1080p 60 fps","ja":"1080p 60fps"},
   "core.1080P 高码率": {"zh":"1080P 高码率","en":"1080p High bitrate","ja":"1080p 高ビットレート"},
   "core.720P 60帧": {"zh":"720P 60帧","en":"720p 60 fps","ja":"720p 60fps"},

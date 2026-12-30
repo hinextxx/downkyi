@@ -4,10 +4,10 @@ import type { QualityView, Selection, SettingsView } from "downkyi/native";
 import { Check, Choice } from "./controls";
 
 export const defaultOutput = (): Selection => ({
-  video: true, audio: true, cover: false, subtitle: false, danmaku: false,
+  video: true, audio: true, cover: false, subtitle: false, danmaku: false, nfo: false,
   audioPreference: "best", subtitleLanguage: "all", subtitleType: "all", danmakuFormat: "both",
 });
-export const hasOutput = (s: Selection) => s.video || s.audio || s.cover || s.subtitle || s.danmaku;
+export const hasOutput = (s: Selection) => s.video || s.audio || s.cover || s.subtitle || s.danmaku || s.nfo;
 export type VideoDefaults = Pick<SettingsView, "preferredQuality" | "preferredCodec" | "dynamicRange">;
 
 // Preference order is range, best tier at or below the target, then codec.
@@ -65,6 +65,7 @@ export function OutputOptions(props: {
       <Check label={t("new.cover")} checked={props.value.cover} disabled={props.disabled} onChange={(cover) => props.change({ cover })} />
       <Check label={t("new.comments")} checked={props.value.danmaku} disabled={props.disabled} onChange={(danmaku) => props.change({ danmaku })} />
       <Check label={t("new.subtitles")} checked={props.value.subtitle} disabled={props.disabled} onChange={(subtitle) => props.change({ subtitle })} />
+      <Check label={t("files.nfo")} checked={props.value.nfo} disabled={props.disabled} onChange={(nfo) => props.change({ nfo })} />
     </View>
     <If when={props.defaults || (props.value.audio && !props.muxed) || props.value.danmaku || props.value.subtitle}>
       <View class="flex-row gap-2">

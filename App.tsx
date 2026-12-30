@@ -6,6 +6,7 @@ import { Action, ErrorMessage } from "./ui/controls";
 import { backend, error, ready, refresh, snapshot } from "./ui/state";
 import { createWorkspace, NewDownload, Sidebar } from "./ui/new-download";
 import { TasksPage } from "./ui/tasks";
+import { ToolboxPage } from "./ui/toolbox";
 import { SettingsPage } from "./ui/settings";
 import { AccountPage } from "./ui/account";
 import { flushPreferences, restorePreferences } from "./ui/preferences";
@@ -80,6 +81,7 @@ function App() {
       <If when={ready()} else={<View class="gap-3"><Text class="text-muted-foreground">{t("app.restoring")}</Text><If when={error()}><Action label={t("app.retry")} onPress={() => { void initialize(); }} /></If></View>}>
         <If when={page() === "tasks"}><TasksPage /></If>
         <NewDownload workspace={workspace} session={snapshot()?.session} settings={snapshot()?.settings} />
+        <If when={page() === "tools"}><ToolboxPage /></If>
         <If when={page() === "settings"}><SettingsPage /></If>
         <If when={workspace.inAccount()}><AccountPage /></If>
       </If>

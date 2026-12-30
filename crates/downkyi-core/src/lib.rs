@@ -3,14 +3,17 @@ mod artifacts;
 pub mod bilibili;
 mod credentials;
 pub mod danmaku;
+mod diagnostics;
 pub mod engine;
 mod interactive;
 pub mod library;
 pub mod media;
 pub mod model;
+pub mod naming;
 pub mod pacing;
 pub mod storage;
 pub mod transfer;
+pub mod video_id;
 
 use thiserror::Error;
 

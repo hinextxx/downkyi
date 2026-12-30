@@ -4,6 +4,7 @@ use crate::{
     bilibili::{Bilibili, Playback, Session, Stream, select_subtitles},
     interactive, media,
     model::*,
+    naming,
     pacing::{Bandwidth, Flow},
     storage::Store,
     transfer,
@@ -67,6 +68,8 @@ struct Outputs {
 }
 
 pub struct Engine {
+    diagnostics: crate::diagnostics::Diagnostics,
+    tool: Mutex<Option<CancellationToken>>,
     store: Mutex<Store>,
     tasks: Arc<RwLock<BTreeMap<String, Task>>>,
     settings: RwLock<Settings>,
@@ -150,6 +153,8 @@ impl Engine {
         bandwidth.set(settings.global_limit, settings.task_limit);
         let engine = Arc::new(Self {
             bandwidth,
+            diagnostics: Default::default(),
+            tool: Mutex::new(None),
             store: Mutex::new(store),
             tasks: Arc::new(RwLock::new(tasks)),
             settings: RwLock::new(settings),
@@ -207,6 +212,7 @@ impl Engine {
             .get(id)
             .cloned()
             .ok_or_else(|| Error::Invalid("任务不存在".into()))?;
+        let previous = candidate.phase;
         edit(&mut candidate)?;
         candidate.updated_at = now_ms();
         if candidate.phase == Phase::Deleted {
@@ -218,10 +224,14 @@ impl Engine {
             .write()
             .await
             .insert(id.into(), candidate.clone());
+        if previous != candidate.phase {
+            self.diagnostics.record(candidate.phase.as_str(), None);
+        }
         Ok(candidate)
     }
     pub async fn resolve(&self, input: &str) -> Result<Content> {
-        tokio::select! {_=self.shutdown.cancelled()=>Err(Error::Cancelled),result=self.bilibili.resolve(input)=>result}
+        let result = tokio::select! {_=self.shutdown.cancelled()=>Err(Error::Cancelled),result=self.bilibili.resolve(input)=>result};
+        self.diagnostics.observe("resolve", result)
     }
     pub async fn library_page(
         &self,
@@ -237,6 +247,7 @@ impl Engine {
             _=self.shutdown.cancelled()=>return Err(Error::Cancelled),
             result=self.bilibili.library_page(kind,target,&mid,cursor)=>result,
         };
+        self.diagnostics.record("library", result.as_ref().err());
         let _auth = self.auth.lock().await;
         if mid != self.session.read().await.mid {
             return Err(Error::Cancelled);
@@ -267,7 +278,8 @@ impl Engine {
                 transport: "none".into(),
             });
         }
-        let playback = tokio::select! {_=self.shutdown.cancelled()=>return Err(Error::Cancelled),result=self.bilibili.discover(&page)=>result?};
+        let playback = tokio::select! {_=self.shutdown.cancelled()=>return Err(Error::Cancelled),result=self.bilibili.discover(&page)=>result};
+        let playback = self.diagnostics.observe("prepare", playback)?;
         Ok(PreparedPage {
             page,
             qualities: playback.qualities,
@@ -293,13 +305,6 @@ impl Engine {
         if page.kind == "interactive" && !selection.video {
             return Err(Error::Invalid("互动视频需要勾选视频".into()));
         }
-        let directory = if settings.group_by_title && page.kind != "interactive" {
-            settings.output_dir.join(safe_filename(page.content_name()))
-        } else {
-            settings.output_dir.clone()
-        };
-        fs::create_dir_all(&directory).await?;
-        let output_dir = fs::canonicalize(&directory).await?;
         let mut transport = "none";
         let mut audio_quality = 0;
         let mut audio_codec = String::new();
@@ -315,7 +320,7 @@ impl Engine {
                 });
             let playback = tokio::select! {
                 _ = self.shutdown.cancelled() => return Err(Error::Cancelled),
-                result = self.bilibili.selected(&page, quality, audio) => result?,
+                result = self.bilibili.selected(&page, quality, audio) => self.diagnostics.observe("select",result)?,
             };
             transport = if playback.video.is_empty() && playback.audio.is_empty() {
                 "durl"
@@ -373,7 +378,14 @@ impl Engine {
                 }
             }
         }
-        let stem = page.file_stem();
+        let parts = naming::render(
+            &settings.naming_template,
+            settings.group_by_title,
+            &page,
+            if selection.video { quality } else { 0 },
+            if selection.video { codec } else { 0 },
+        )?;
+        let (output_dir, stem) = naming::destination(&settings.output_dir, parts).await?;
         let mut task = Task::new(DownloadPlan {
             audio_codec,
             embed_cover: settings.embed_cover && selection.video && selection.cover,
@@ -389,7 +401,8 @@ impl Engine {
         })?;
         {
             let store = self.store.lock().await;
-            store.admit(&mut task).await?;
+            self.diagnostics
+                .observe("admit", store.admit(&mut task).await)?;
             self.tasks
                 .write()
                 .await
@@ -428,6 +441,7 @@ impl Engine {
                     .is_ok()
             {
                 let result = engine.execute(&id, &cancel).await;
+                engine.diagnostics.record("download", result.as_ref().err());
                 let finish = engine
                     .change(&id, |t| {
                         match result {
@@ -621,6 +635,7 @@ impl Engine {
             return Err(Error::Invalid("请填写有效目录和并发数".into()));
         }
         settings.defaults.validate()?;
+        naming::preview(&settings.naming_template, settings.group_by_title)?;
         if !(1..=16).contains(&settings.connections)
             || settings.global_limit > 1_048_576
             || settings.task_limit > 1_048_576
@@ -683,7 +698,8 @@ impl Engine {
             .unwrap_or(&cookie)
             .trim()
             .to_owned();
-        let mut session = tokio::select! {_=self.shutdown.cancelled()=>return Err(Error::Cancelled),session=self.bilibili.verify_cookie(&cookie)=>session?};
+        let session = tokio::select! {_=self.shutdown.cancelled()=>return Err(Error::Cancelled),session=self.bilibili.verify_cookie(&cookie)=>session};
+        let mut session = self.diagnostics.observe("verify", session)?;
         let saved =
             match crate::credentials::write(self.account.clone(), Some(cookie.clone())).await {
                 Ok(()) => true,
@@ -770,12 +786,44 @@ impl Engine {
     pub async fn poll_qr(&self, key: &str) -> Result<u32> {
         let _operation = self.operation().await?;
         let _auth = self.auth.lock().await;
-        let (code, cookie) = tokio::select! {_=self.shutdown.cancelled()=>return Err(Error::Cancelled),result=self.bilibili.poll_qr(key)=>result?};
+        let (code, cookie) = tokio::select! {_=self.shutdown.cancelled()=>return Err(Error::Cancelled),result=self.bilibili.poll_qr(key)=>result.inspect_err(|e|self.diagnostics.record("qr",Some(e)))?};
         if let Some(cookie) = cookie {
             self.commit_login(cookie).await?;
         }
         Ok(code)
     }
+    pub async fn run_tool(&self, req: media::toolbox::Request) -> Result<media::toolbox::Report> {
+        let _operation = self.operation().await?;
+        let cancel = self.shutdown.child_token();
+        {
+            let mut job = self.tool.lock().await;
+            if job.is_some() {
+                return Err(Error::Conflict("媒体工具正在运行".into()));
+            }
+            *job = Some(cancel.clone());
+        }
+        let result = media::toolbox::execute(req, &cancel).await;
+        self.tool.lock().await.take();
+        self.diagnostics.observe("tool", result)
+    }
+
+    pub async fn cancel_tool(&self) {
+        if let Some(job) = self.tool.lock().await.as_ref() {
+            job.cancel();
+        }
+    }
+
+    pub async fn export_diagnostics(&self, folder: PathBuf) -> Result<PathBuf> {
+        let _operation = self.operation().await?;
+        let settings = self.settings.read().await.clone();
+        let data = self
+            .diagnostics
+            .report(&settings, self.tasks.read().await.values().map(|t| t.phase));
+        tokio::task::spawn_blocking(move || crate::diagnostics::save(&folder, data))
+            .await
+            .map_err(|_| Error::Invalid("后台任务意外结束".into()))?
+    }
+
     pub fn cancel_all(&self) {
         self.shutdown.cancel();
     }
@@ -846,11 +894,24 @@ impl Engine {
                 return self.publish(&task.publications, cancel).await;
             }
         }
-        let outputs = if story {
+        let mut outputs = if story {
             self.story(id, plan, &dir, cancel).await?
         } else {
             self.stage_page(id, plan, &dir, false, cancel).await?
         };
+        if plan.selection.nfo {
+            let staged = dir.join("metadata.nfo");
+            if !artifacts::valid(&staged).await? {
+                artifacts::write(&staged, naming::nfo(&plan.page)).await?;
+            }
+            let target = if story {
+                plan.output_dir.join(&plan.stem).join("movie.nfo")
+            } else {
+                plan.output_dir.join(format!("{}.nfo", plan.stem))
+            };
+            // Keep the interactive index last in publication order.
+            outputs.files.insert(0, output(staged, target));
+        }
         if outputs.files.is_empty() {
             return Err(Error::Invalid("所选内容没有可输出资源".into()));
         }

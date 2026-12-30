@@ -795,6 +795,16 @@ impl Bilibili {
     }
 }
 
+fn release_date(timestamp: u64) -> String {
+    i64::try_from(timestamp)
+        .ok()
+        .filter(|t| *t > 0)
+        .and_then(chrono::DateTime::from_timestamp_secs)
+        .and_then(|dt| dt.checked_add_signed(chrono::Duration::hours(8)))
+        .map(|dt| dt.date_naive().to_string())
+        .unwrap_or_default()
+}
+
 pub fn content_from_response(data: &Value, kind: &str) -> Result<Content> {
     let mut title = string(data, "title");
     if title.trim().is_empty() {
@@ -810,6 +820,21 @@ pub fn content_from_response(data: &Value, kind: &str) -> Result<Content> {
     } else {
         secure_resource_url(&cover)?
     };
+    let author = [
+        string(&data["owner"], "name"),
+        string(&data["up_info"], "uname"),
+    ]
+    .into_iter()
+    .find(|v| !v.is_empty())
+    .unwrap_or_default();
+    let description = [
+        string(data, "desc"),
+        string(data, "evaluate"),
+        string(data, "brief"),
+    ]
+    .into_iter()
+    .find(|v| !v.is_empty())
+    .unwrap_or_default();
     let interactive = kind == "video" && number(&data["rights"], "is_stein_gate") == 1;
     if kind == "video"
         && !interactive
@@ -875,6 +900,15 @@ pub fn content_from_response(data: &Value, kind: &str) -> Result<Content> {
                             .as_u64()
                             .unwrap_or_else(|| pick("duration").parse().unwrap_or_default()),
                         cover: pic.clone(),
+                        author: [
+                            string(&ep["arc"]["author"], "name"),
+                            string(&ep["arc"]["owner"], "name"),
+                        ]
+                        .into_iter()
+                        .find(|v| !v.is_empty())
+                        .unwrap_or_else(|| author.clone()),
+                        published: release_date(pick("pubdate").parse().unwrap_or_default()),
+                        description: pick("desc").chars().take(4096).collect(),
                     });
                 }
             }
@@ -947,6 +981,13 @@ pub fn content_from_response(data: &Value, kind: &str) -> Result<Content> {
             index: if interactive { 1 } else { index as u32 + 1 },
             title: page_title,
             content_title: title.clone(),
+            author: author.clone(),
+            description: description.chars().take(4096).collect(),
+            published: release_date(if kind == "video" {
+                number(data, "pubdate")
+            } else {
+                number(item, "pub_time").max(number(item, "pubdate"))
+            }),
             total_episodes: if interactive { 1 } else { items.len() as u32 },
             duration: number(item, "duration") / if kind == "video" { 1 } else { 1000 },
             cover: if item["cover"].is_string() && !string(item, "cover").is_empty() {
@@ -963,7 +1004,7 @@ pub fn content_from_response(data: &Value, kind: &str) -> Result<Content> {
         preferred_cid: String::new(),
         title,
         cover,
-        description: string(data, "desc"),
+        description,
         pages,
     })
 }

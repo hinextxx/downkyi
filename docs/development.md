@@ -85,6 +85,14 @@ work_dir="$(./scripts/dev root)"
 - [credentials.rs](../crates/downkyi-core/src/credentials.rs) 调用 macOS 钥匙串、Windows 凭据管理器或 Linux Secret Service。Turso 中的登录设置只保存随机凭据标识和保存状态。Linux 需要可用的桌面密钥环和会话 D-Bus 才能跨启动保留登录。
 - `./scripts/dev test Library.test.tsx` 使用隔离数据目录和模拟列表，覆盖分页、账号切换、过期、受限重试、批量选集和键盘导航。验证真实账号时，可用 `./scripts/dev app` 打开打包应用，使用工作目录下独立的 `debug/package-data`。登录后重启，确认能访问私人收藏夹，再退出账号并重启确认登录已清除。不要把 Cookie 写入用例或日志。
 
+## 文件管理与本地媒体
+
+- [命名与 NFO](../crates/downkyi-core/src/naming.rs) 在分配输出路径前展开模板，预览使用相同规则。相对目录最多五层，用 `/` 分隔。支持 `{author}`、`{date}`、`{title}`、`{episode}`、`{index}`、`{quality}`、`{codec}`、`{bv}` 和 `{av}`。发布日期采用 UTC+8，缺少的值显示为 `-`。模板为空时保留标题文件夹偏好和原有命名。目录名和文件名逐段清理，不能通过字段值添加路径层级。
+- 下载计划确定实际画质后固定输出路径。普通视频的同名 NFO 使用 `movie`，多分 P 和剧集使用 `episodedetails`，互动视频在离线目录保存 `movie.nfo`。NFO 参与 Turso 路径占用、校验和中断恢复。仅选择 NFO 时无需请求媒体流。
+- [媒体工具](../crates/downkyi-core/src/media/toolbox.rs) 使用内置 FFmpeg 和 ffprobe，仅接受本地媒体。分离取首条非封面视频轨和首条音轨。合并取两个输入各自的首条对应轨道。换封装复制首条视频轨和所有音轨。容器必须支持原始编码。文件校验通过后以硬链接发布，需选择支持硬链接的目标文件系统。分离的一对文件共用重名编号。
+- [诊断事件](../crates/downkyi-core/src/diagnostics.rs) 在内存中保留最近 200 条。仅记录时间、固定操作名、结果类别和可选数字错误码。导出时附加版本、系统、架构、传输数值及各状态任务数。禁止把原始错误、HTTP 请求、账号、路径和任务对象传入 JSON。应用不会自动上传报告。
+- `./scripts/dev test Files.test.tsx` 验证模板、元数据单独下载、编号转换及工具箱状态。验证媒体操作时用本地样本，确认取消清理临时输出、重复导出保留旧文件、缺失轨道时能重试。
+
 ## 代码结构
 
 - [crates/downkyi-core](../crates/downkyi-core) 负责内容解析、下载调度、分段校验、媒体处理和持久化。

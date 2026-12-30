@@ -3,7 +3,7 @@ import { effect, signal } from "nsh";
 import { AlertDialog } from "nsh/base";
 import { promptForUpdate, shellInfo } from "nsh/updater";
 import { draft } from "./new-download";
-import { error, ready, snapshot } from "./state";
+import { error, ready, snapshot, toolBusy } from "./state";
 
 export const installedVersion = shellInfo().version;
 const waiting = signal<"launch" | "manual" | null>(null);
@@ -26,7 +26,7 @@ export function watchUpdates() {
       waiting.set(null);
       return;
     }
-    if (checking() || downloadsBusy()) return;
+    if (checking() || downloadsBusy() || toolBusy()) return;
     waiting.set(null);
     checking.set(true);
     // NSH owns skip/remind, verification, delta fallback and install on quit.
@@ -43,7 +43,7 @@ export async function requestUpdate() {
       actions: [{ id: "close", label: t("common.ok"), role: "cancel" }] });
     return;
   }
-  if (downloadsBusy()) {
+  if (downloadsBusy() || toolBusy()) {
     const result = await AlertDialog.show({ title: t("update.ask"),
       description: t("update.idle"),
       actions: [{ id: "cancel", label: t("common.cancel"), role: "cancel" }, { id: "wait", label: t("update.defer") }] });

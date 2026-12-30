@@ -8,6 +8,8 @@ use std::{
 use tokio::{fs, io::AsyncReadExt, process::Command};
 use tokio_util::sync::CancellationToken;
 
+pub mod toolbox;
+
 fn media_tools_dir() -> Result<PathBuf> {
     #[cfg(debug_assertions)]
     if let Some(dir) = option_env!("DOWNKYI_DEV_MEDIA_DIR") {
@@ -241,16 +243,30 @@ pub async fn mux(
 }
 
 async fn inspect(probe: &Path, path: &Path, cancel: &CancellationToken) -> Result<Value> {
+    // DURL segment compatibility compares the stream objects verbatim. Keep
+    // variable measurements such as average bit rate out of this projection.
+    probe_file(probe, path, cancel, &[], "format=duration:stream=codec_type,codec_name,profile,pix_fmt,width,height,time_base,sample_rate,channels,channel_layout,extradata_hash:stream_disposition=attached_pic").await
+}
+
+async fn probe_file(
+    probe: &Path,
+    path: &Path,
+    cancel: &CancellationToken,
+    input_options: &[&str],
+    entries: &str,
+) -> Result<Value> {
     if fs::metadata(path).await?.len() == 0 {
         return Err(Error::Media("输出媒体文件为空".into()));
     }
     let mut child = Command::new(probe)
+        .args(input_options)
         .args([
             "-v",
             "error",
-            "-show_data_hash", "sha256",
+            "-show_data_hash",
+            "sha256",
             "-show_entries",
-            "format=duration:stream=codec_type,codec_name,profile,pix_fmt,width,height,time_base,sample_rate,channels,channel_layout,extradata_hash:stream_disposition=attached_pic",
+            entries,
             "-of",
             "json",
         ])
@@ -260,7 +276,7 @@ async fn inspect(probe: &Path, path: &Path, cancel: &CancellationToken) -> Resul
         .stdout(Stdio::piped())
         .kill_on_drop(true)
         .spawn()
-        .map_err(|e| startup_error("ffprobe",e))?;
+        .map_err(|e| startup_error("ffprobe", e))?;
     let stdout = child
         .stdout
         .take()

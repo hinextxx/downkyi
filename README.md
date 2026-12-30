@@ -35,7 +35,8 @@
 | **批量选集** | 下载视频、番剧和课程。整剧统一设置画质和 AVC、HEVC 或 AV1 编码，也可逐集调整。 |
 | **传输与队列** | 自适应多连接下载，支持断点续传、总限速和单任务限速。按来源分组，单独或批量暂停、继续和重试。 |
 | **音视频与附件** | 支持 DASH 和 DURL，可单独保存音频、将封面嵌入 MP4，或保存 SRT 字幕与 XML、ASS 弹幕。互动视频可离线选择剧情分支。 |
-| **自动整理** | 按作品标题创建文件夹。8 集从 `1` 编到 `8`，15 集从 `01` 编到 `15`，遇到重名文件自动追加编号。 |
+| **自动整理** | 按标题分文件夹，或自定义目录和文件名。集数按总集数补零，重名自动编号。可将 NFO 元数据与视频一起保存或单独下载。 |
+| **本地工具箱** | 查看媒体信息、提取音轨、分离或合并音视频、转换 MP4 和 MKV 封装，也可以离线互转 BV、AV 号。 |
 | **主题与语言** | 控件适配 macOS、Windows 和 Linux。选择浅色、深色或跟随系统，随时切换简体中文、英语和日语。 |
 | **工具与更新** | 安装包自带 FFmpeg 和 ffprobe。应用会验证更新签名，优先下载增量补丁，可在退出时安装。 |
 
@@ -70,10 +71,18 @@
       <a href="docs/images/zh/anime-dark.png"><img src="docs/images/zh/anime-dark.png" width="100%" alt="追番追剧 · 查看更新集数"></a>
     </td>
   </tr>
+  <tr>
+    <td width="50%" align="center"><strong>文件命名 · 按 UP 主和剧集整理</strong><br>
+      <a href="docs/images/zh/naming-light.png"><img src="docs/images/zh/naming-light.png" width="100%" alt="文件命名 · 按 UP 主和剧集整理"></a>
+    </td>
+    <td width="50%" align="center"><strong>工具箱 · 合并本地音视频</strong><br>
+      <a href="docs/images/zh/toolbox-dark.png"><img src="docs/images/zh/toolbox-dark.png" width="100%" alt="工具箱 · 合并本地音视频"></a>
+    </td>
+  </tr>
 </table>
 
 <details>
-<summary><strong>查看更多截图 · UP 主空间、登录、设置、自动更新与互动视频</strong></summary>
+<summary><strong>查看更多截图 · UP 主空间、登录、设置、工具箱、自动更新与互动视频</strong></summary>
 
 <table>
   <tr>
@@ -133,6 +142,14 @@
 3. 点击底部的加入按钮，例如「加入 6 个下载任务」。在「下载任务」中查看进度、暂停、继续、重试或打开目录。
 
 **从「我的」批量下载**　先在「Bilibili 账号」登录，打开列表，勾选视频后点击「选择分集和画质」。筛选和全选只作用于当前页，翻页会清空勾选。只选一条历史记录时，会优先勾选上次看过的分 P 或剧集。
+
+### 整理文件与处理媒体
+
+在「设置 → 文件命名」输入 `{author}/{title}/{index} {episode}`，预览会显示 `Nature/Planet Earth/01 Islands.mp4`。保存后对新任务生效。留空沿用原有规则，8 集从 `1` 开始，15 集从 `01` 开始。需要媒体库资料时，勾选「NFO 元数据」。
+
+在「工具箱」选择操作和本地文件。分离、合并和换封装保留原始编码和源文件。若 MP4 不支持当前音视频编码，可尝试 MKV。
+
+排查问题时，在「设置 → 通用」导出诊断日志。本地 JSON 只包含版本、系统类型、传输参数、任务计数和本次运行最近 200 条事件。请在分享前自行检查内容。
 
 ### 自动更新
 

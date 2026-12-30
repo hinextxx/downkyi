@@ -23,6 +23,8 @@ pub struct Selection {
     pub subtitle: bool,
     /// Download danmaku.
     pub danmaku: bool,
+    /// Save local XML metadata.
+    pub nfo: bool,
     /// Best available or preferred original audio codec.
     pub audio_preference: String,
     /// BCP 47 language or all.
@@ -40,6 +42,7 @@ impl From<Selection> for model::ContentSelection {
             cover: s.cover,
             subtitle: s.subtitle,
             danmaku: s.danmaku,
+            nfo: s.nfo,
             audio_preference: s.audio_preference,
             subtitle_language: s.subtitle_language,
             subtitle_type: s.subtitle_type,
@@ -55,6 +58,7 @@ impl From<model::ContentSelection> for Selection {
             cover: s.cover,
             subtitle: s.subtitle,
             danmaku: s.danmaku,
+            nfo: s.nfo,
             audio_preference: s.audio_preference,
             subtitle_language: s.subtitle_language,
             subtitle_type: s.subtitle_type,
@@ -180,6 +184,8 @@ pub struct SettingsView {
     pub max_downloads: u32,
     /// Store content in a folder named after the video or series title.
     pub group_by_title: bool,
+    /// Relative path pattern, empty to use the default.
+    pub naming_template: String,
     /// Also attach the downloaded JPEG as an MP4 cover.
     pub embed_cover: bool,
     /// Allow highest available video quality if the selected pair disappears.
@@ -258,6 +264,36 @@ pub struct QrView {
     pub key: String,
     /// Local QR image URI.
     pub image: String,
+}
+
+/// Local file selection and the requested stream operation.
+#[non_exhaustive]
+#[derive(Default, JsObject)]
+pub struct ToolRequest {
+    /// Inspect, extract, split, merge or remux.
+    pub action: String,
+    /// Primary media file.
+    pub source: String,
+    /// Secondary input for merging.
+    pub audio: String,
+    /// Destination folder.
+    pub folder: String,
+    /// Target container.
+    pub format: String,
+}
+
+/// Probed media information or completed output paths.
+#[non_exhaustive]
+#[derive(Default, JsObject)]
+pub struct ToolResult {
+    /// Written files, in publication order.
+    pub files: Vec<String>,
+    /// Container and available measurements.
+    pub summary: String,
+    /// Video tracks excluding attached artwork.
+    pub video: Vec<String>,
+    /// Audio tracks.
+    pub audio: Vec<String>,
 }
 
 /// The app-owned engine handle. Pages borrow it and never construct an engine.
@@ -339,6 +375,7 @@ fn projection(s: downkyi_core::engine::Snapshot<TaskView>) -> SnapshotView {
             output_dir: s.settings.output_dir.to_string_lossy().into_owned(),
             max_downloads: s.settings.max_downloads as u32,
             group_by_title: s.settings.group_by_title,
+            naming_template: s.settings.naming_template,
             embed_cover: s.settings.embed_cover,
             auto_quality: s.settings.auto_quality,
             check_updates_on_launch: s.settings.check_updates_on_launch,
@@ -562,6 +599,7 @@ impl Backend {
                 output_dir: settings.output_dir.into(),
                 max_downloads: settings.max_downloads as usize,
                 group_by_title: settings.group_by_title,
+                naming_template: settings.naming_template,
                 embed_cover: settings.embed_cover,
                 auto_quality: settings.auto_quality,
                 check_updates_on_launch: settings.check_updates_on_launch,
@@ -635,6 +673,76 @@ impl Backend {
         let e = handle(&this)?;
         work(async move { e.poll_qr(&key).await }).await
     }
+    /// Probes or processes local media with bundled tools.
+    pub async fn run_tool(
+        this: Instance<Self>,
+        request: ToolRequest,
+    ) -> Result<ToolResult, String> {
+        let engine = handle(&this)?;
+        work(async move {
+            let report = engine
+                .run_tool(downkyi_core::media::toolbox::Request {
+                    action: request.action,
+                    source: request.source.into(),
+                    audio: request.audio.into(),
+                    folder: request.folder.into(),
+                    format: request.format,
+                })
+                .await?;
+            let format = &report.info["format"];
+            let mut summary = Vec::new();
+            if let Some(name) = format["format_name"].as_str() {
+                summary.push(match name {
+                    "mov,mp4,m4a,3gp,3g2,mj2" => "MP4 / QuickTime".into(),
+                    "matroska,webm" => "Matroska / WebM".into(),
+                    other => other.to_ascii_uppercase(),
+                });
+            }
+            for (key, scale, unit) in [
+                ("duration", 1., "s"),
+                ("size", 1048576., "MiB"),
+                ("bit_rate", 1000., "kb/s"),
+            ] {
+                if let Some(n) = format[key].as_str().and_then(|s| s.parse::<f64>().ok()) {
+                    summary.push(format!("{:.2} {unit}", n / scale));
+                }
+            }
+            Ok(ToolResult {
+                summary: summary.join(" · "),
+                video: report.tracks("video"),
+                audio: report.tracks("audio"),
+                files: report
+                    .files
+                    .into_iter()
+                    .map(|p| p.to_string_lossy().into_owned())
+                    .collect(),
+            })
+        })
+        .await
+    }
+    /// Stop the active local process and discard unfinished files.
+    pub async fn cancel_tool(this: Instance<Self>) -> Result<(), String> {
+        let e = handle(&this)?;
+        work(async move {
+            e.cancel_tool().await;
+            Ok(())
+        })
+        .await
+    }
+    /// Writes a bounded, allowlisted session report to a chosen folder.
+    pub async fn export_diagnostics(
+        this: Instance<Self>,
+        folder: String,
+    ) -> Result<String, String> {
+        let e = handle(&this)?;
+        work(async move {
+            Ok(e.export_diagnostics(folder.into())
+                .await?
+                .to_string_lossy()
+                .into_owned())
+        })
+        .await
+    }
     /// Saves checkpoints and stops workers before normal application exit.
     pub async fn shutdown(this: Instance<Self>) -> Result<(), String> {
         let e = handle(&this)?;
@@ -659,6 +767,14 @@ async fn bulk(
 pub struct Desktop;
 #[module]
 impl Desktop {
+    /// Convert a public video identifier locally. An empty string denotes invalid input.
+    pub fn convert_id(input: String) -> String {
+        downkyi_core::video_id::convert(&input).unwrap_or_default()
+    }
+    /// Render a representative download using the same rules as admission.
+    pub fn preview_name(template: String, group: bool) -> Result<String, String> {
+        downkyi_core::naming::preview(&template, group).map_err(|e| e.to_string())
+    }
     /// Extends NSH's content appearance to the native macOS window frame.
     pub fn set_window_appearance(mode: String, cx: &mut ModuleCx) {
         #[cfg(target_os = "macos")]

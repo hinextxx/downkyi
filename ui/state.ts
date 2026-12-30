@@ -5,6 +5,7 @@ export const backend = new Backend();
 export const snapshot = signal<SnapshotView | null>(null);
 export const error = signal("");
 export const ready = signal(false);
+export const toolBusy = signal(false);
 
 let revision = 0;
 export async function refresh() {

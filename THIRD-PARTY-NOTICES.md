@@ -4,6 +4,8 @@
 
 DownKyi Native 在 Rust 与 NSH 上重写了 [DownKyiCore](https://github.com/crazysmile-PhD/downkyicore) 的部分功能，参考其内容解析、分段传输、任务恢复和媒体处理行为。感谢 DownKyiCore 和原版哔哩下载姬的开发者与贡献者。
 
+[视频编号转换](crates/downkyi-core/src/video_id.rs) 参考 DownKyiCore 的 [BvId.cs](https://github.com/crazysmile-PhD/downkyicore/blob/bb7cc2a2953b4c557d2b16babf0da31d00e0086d/src/DownKyi.Core/BiliApi/BiliUtils/BvId.cs)，以 Rust 实现 BV 与 AV 编号的双向转换。
+
 离线互动播放器 [player.html](crates/downkyi-core/src/interactive/player.html) 改编自 [DownKyiCore 的视频模块](https://github.com/crazysmile-PhD/downkyicore/tree/b89d4a21fac7c489c902253c9d46a81829190683/src/DownKyi.Core/BiliApi/Video) 中的 InteractiveVideoPlayer、InteractivePanoramaPlayer 和 InteractiveVideoExtrasPlayer。原作者为 DownKyiCore 贡献者，沿用 GPL v3 许可。本项目合并了模板和脚本，加入本地内容策略，并在 Rust 中生成剧情与字幕、弹幕数据。
 
 本项目的 [GPL v3 许可文本](LICENSE) 与 [DownKyiCore 参考版本的许可证](https://github.com/crazysmile-PhD/downkyicore/blob/b89d4a21fac7c489c902253c9d46a81829190683/LICENSE) 一致。

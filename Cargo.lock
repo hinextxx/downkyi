@@ -848,8 +848,9 @@ dependencies = [
 
 [[package]]
 name = "downkyi-core"
-version = "0.6.1"
+version = "0.7.0"
 dependencies = [
+ "chrono",
  "futures-util",
  "keyring",
  "md-5",
@@ -861,6 +862,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "tempfile",
  "thiserror",
  "tokio",
  "tokio-util",
@@ -2015,7 +2017,7 @@ dependencies = [
 
 [[package]]
 name = "nsh-app-downkyi"
-version = "0.6.1"
+version = "0.7.0"
 dependencies = [
  "downkyi-core",
  "nsh-core",

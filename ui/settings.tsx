@@ -1,7 +1,7 @@
 import { t } from "nsh/i18n";
-import { Scroll, Text, View, appInfo, createMotion, signal } from "nsh";
+import { Scroll, Text, View, appInfo, computed, createMotion, signal } from "nsh";
 import { Desktop } from "downkyi/native";
-import { Action, Check, Choice, Field, OptionGroup, RadioOption, Section, NavItem, SectionTabs } from "./controls";
+import { Action, Check, Choice, ErrorMessage, Field, OptionGroup, RadioOption, Section, NavItem, SectionTabs } from "./controls";
 import { OutputOptions, VideoOptions, defaultOutput, hasOutput, type VideoDefaults, LabeledChoice } from "./download-options";
 import { appearance, language, selectAppearance, selectLanguage } from "./preferences";
 import { panelEnter } from "./motion";
@@ -12,6 +12,23 @@ export function SettingsPage() {
   const initial = snapshot()?.settings;
   const directory = signal(initial?.outputDir ?? "");
   const groupByTitle = signal(initial?.groupByTitle ?? true);
+  const template = signal(initial?.namingTemplate ?? "");
+  const exporting = signal(false), report = signal("");
+  const preview = computed(() => {
+    try { return { name: Desktop.previewName(template(), groupByTitle()), error: "" }; }
+    catch (cause) { return { name: "", error: String(cause) }; }
+  });
+  async function exportReport() {
+    if (exporting()) return;
+    exporting.set(true);
+    try {
+      const folder = await Desktop.chooseDirectory();
+      if (folder) {
+        report.set("");
+        report.set(await backend.exportDiagnostics(folder));
+      }
+    } finally { exporting.set(false); }
+  }
   const embedCover = signal(initial?.embedCover ?? true);
   const autoQuality = signal(initial?.autoQuality ?? false);
   const checkUpdates = signal(initial?.checkUpdatesOnLaunch ?? true);
@@ -25,14 +42,19 @@ export function SettingsPage() {
   const globalLimit = signal(String(initial?.globalLimit ?? 0)), taskLimit = signal(String(initial?.taskLimit ?? 0));
   const validLimit = (value: string) => /^\d+$/.test(value.trim()) && Number(value) <= 1048576;
   const saved = signal(false);
+  function changeTemplate(value: string) {
+    template.set(value);
+    saved.set(false);
+  }
   const enter = createMotion({ enter: panelEnter });
   const save = () => perform(async () => {
     if (!/^(?:[1-9]|1[0-6])$/.test(concurrency().trim())) { section.set("general"); throw new Error(t("settings.invalidParallel")); }
     if (!directory().trim()) { section.set("general"); throw new Error(t("settings.invalidPath")); }
+    if (preview().error) { section.set("files"); return; }
     if (!hasOutput(defaults())) { section.set("defaults"); throw new Error(t("new.chooseOutput")); }
     if (![globalLimit(), taskLimit()].every(validLimit)) { section.set("network"); throw new Error(t("prefs.invalidLimit")); }
     await backend.saveSettings({ ...video(), defaults: defaults(), connections: connections(),
-      globalLimit: Number(globalLimit()), taskLimit: Number(taskLimit()), outputDir: directory(), maxDownloads: Number(concurrency()), groupByTitle: groupByTitle(),
+      globalLimit: Number(globalLimit()), taskLimit: Number(taskLimit()), outputDir: directory(), maxDownloads: Number(concurrency()), groupByTitle: groupByTitle(), namingTemplate: template().trim(),
       embedCover: embedCover(), autoQuality: autoQuality(), checkUpdatesOnLaunch: checkUpdates() });
     saved.set(true);
   });
@@ -40,6 +62,7 @@ export function SettingsPage() {
     <SectionTabs>
       <NavItem label={t("prefs.general")} selected={section() === "general"} onPress={() => section.set("general")} />
       <NavItem label={t("prefs.defaults")} selected={section() === "defaults"} onPress={() => section.set("defaults")} />
+      <NavItem label={t("files.tab")} selected={section() === "files"} onPress={() => section.set("files")} />
       <NavItem label={t("prefs.network")} selected={section() === "network"} onPress={() => section.set("network")} />
     </SectionTabs>
     <If when={section() === "general"}>
@@ -69,8 +92,8 @@ export function SettingsPage() {
             </View>
             <Action label={t("settings.choose")} onPress={() => { void perform(async () => { const path = await Desktop.chooseDirectory(); if (path) { directory.set(path); saved.set(false); } }); }} />
             <Action label={t("common.open")} onPress={() => { void perform(() => Desktop.openDirectory(directory())); }} /></View>
-          <Check label={t("settings.group")} checked={groupByTitle()} onChange={(value) => { groupByTitle.set(value); saved.set(false); }} />
-          <Text class="text-muted-foreground text-sm">{t("settings.naming")}</Text>
+          <Check label={t("settings.group")} disabled={!!template().trim()} checked={groupByTitle()} onChange={(value) => { groupByTitle.set(value); saved.set(false); }} />
+          <Text class="text-muted-foreground text-sm">{template().trim() ? t("files.override") : t("settings.naming")}</Text>
           <Check label={t("settings.embed")} checked={embedCover()} onChange={(value) => { embedCover.set(value); saved.set(false); }} />
           <Check label={t("settings.autoQuality")} checked={autoQuality()} onChange={(value) => { autoQuality.set(value); saved.set(false); }} />
           <Field label={t("settings.parallel")} value={concurrency()} onChange={(value) => { concurrency.set(value); saved.set(false); }} />
@@ -82,6 +105,31 @@ export function SettingsPage() {
               disabled={checking() || deferred()} onPress={() => { void requestUpdate(); }} />
             <Check label={t("update.auto")} checked={checkUpdates()} onChange={(value) => { checkUpdates.set(value); saved.set(false); }} />
           </View>
+          <View class="flex-row"><Action label={t("files.log")} disabled={exporting()} onPress={() => { void perform(exportReport); }} /></View>
+          <Text class="text-muted-foreground text-sm">{t("files.privacy")}</Text>
+          <If when={report()}><View selectable><Text class="text-foreground text-sm">{t("files.exported", { path: report() })}</Text></View></If>
+        </Section>
+      </View></Scroll>
+    </If>
+    <If when={section() === "files"}>
+      <Scroll class="flex-1"><View class="gap-6">
+        <Section title={t("files.tab")} compact>
+          <Field label={t("files.template")} testID="naming-template" value={template()}
+            placeholder="{author}/{title}/{index} {episode}" onChange={changeTemplate} />
+          <Text class="text-muted-foreground text-sm">{t("files.help")}</Text>
+          <View class="flex-row flex-wrap gap-2">
+            <Action label={t("files.series")} onPress={() => changeTemplate("{author}/{title}/{index} {episode}")} />
+            <Action label={t("files.video")} onPress={() => changeTemplate("{date} {title} {index} [{quality}][{codec}]")} />
+            <Action label={t("files.reset")} disabled={!template()} onPress={() => changeTemplate("")} />
+          </View>
+        </Section>
+        <Section title={t("files.preview")} compact>
+          <ErrorMessage text={preview().error} />
+          <If when={preview().name}><View selectable><Text testID="filename-preview" class="text-foreground text-sm">{preview().name}</Text></View></If>
+        </Section>
+        <Section title={t("files.fields")} compact>
+          <View selectable><Text class="text-muted-foreground text-sm">{t("files.keys")}</Text></View>
+          <Text class="text-muted-foreground text-sm">{t("settings.naming")}</Text>
         </Section>
       </View></Scroll>
     </If>
@@ -90,6 +138,7 @@ export function SettingsPage() {
         <Section title={t("prefs.output")} compact>
           <OutputOptions value={defaults()} defaults change={(patch) => { defaults.set({ ...defaults(), ...patch }); saved.set(false); }} />
           <If when={!hasOutput(defaults())}><Text class="text-destructive text-sm">{t("new.chooseOutput")}</Text></If>
+          <Text class="text-muted-foreground text-sm">{t("files.nfoHint")}</Text>
           <Text class="text-muted-foreground text-sm">{t("prefs.subtitleHint")}</Text>
         </Section>
         <Section title={t("prefs.media")} compact>

@@ -35,7 +35,8 @@
 | **Batch selection** | Choose a quality and codec for an entire series or adjust individual episodes. Supports videos, series and courses, with AVC, HEVC and AV1 options. |
 | **Transfer controls** | Resume interrupted transfers, set global and per-download speed limits, and pause, resume or retry downloads individually or in batches. The app adjusts connection counts automatically. |
 | **Media and extras** | Save DASH or DURL media, audio-only files, SRT subtitles and danmaku in XML or ASS. Embed cover art in MP4 files and play interactive stories offline. |
-| **Organized files** | Save each series in its own folder. Episode numbers run from `1` to `8` for eight episodes and `01` to `15` for fifteen. Duplicate names get a numeric suffix. |
+| **Organized files** | Group episodes by title or customize folders and filenames. DownKyi pads episode numbers and adds a suffix to duplicate names. Save NFO metadata with the media or on its own. |
+| **Local toolbox** | Inspect media, extract audio, split or merge tracks, switch between MP4 and MKV containers and convert BV and AV IDs offline. |
 | **Themes and languages** | Use platform-specific controls, follow the system appearance or pick light or dark mode. Switch between Simplified Chinese, English and Japanese. |
 | **Tools and updates** | FFmpeg and ffprobe come with the app. DownKyi checks the update signature, prefers a smaller delta when available and can install the update when you quit. |
 
@@ -70,10 +71,18 @@ Captured on macOS with sample titles, accounts and transfer data. Select an imag
       <a href="docs/images/en/anime-dark.png"><img src="docs/images/en/anime-dark.png" width="100%" alt="Following · Available episodes"></a>
     </td>
   </tr>
+  <tr>
+    <td width="50%" align="center"><strong>File naming · Organize by creator and series</strong><br>
+      <a href="docs/images/en/naming-light.png"><img src="docs/images/en/naming-light.png" width="100%" alt="File naming · Organize by creator and series"></a>
+    </td>
+    <td width="50%" align="center"><strong>Toolbox · Merge local video and audio</strong><br>
+      <a href="docs/images/en/toolbox-dark.png"><img src="docs/images/en/toolbox-dark.png" width="100%" alt="Toolbox · Merge local video and audio"></a>
+    </td>
+  </tr>
 </table>
 
 <details>
-<summary><strong>More screenshots · Creator videos, sign-in, settings, updates and interactive playback</strong></summary>
+<summary><strong>More screenshots · Creator videos, sign-in, settings, toolbox, updates and interactive playback</strong></summary>
 
 <table>
   <tr>
@@ -133,6 +142,14 @@ Choose one file from the [latest release](https://github.com/hinextxx/downkyi/re
 3. Select **Add to downloads**. In **Downloads**, you can check progress, pause, resume, retry or open the output folder.
 
 **Download from your library.** Sign in under **Bilibili account**, open a list, select videos and click **Choose parts & quality**. Filtering and selection apply to the current page. Changing pages clears your selection. If you select one History item, DownKyi preselects the part or episode you watched.
+
+### Organize files and process media
+
+In **Settings → File naming**, enter `{author}/{title}/{index} {episode}` to preview `Nature/Planet Earth/01 Islands.mp4`. Save to apply the template to new downloads. Leave it blank for the original rules, with numbering from `1` for eight episodes or `01` for fifteen. Select **NFO metadata** to save details for a media library.
+
+In **Toolbox**, choose an operation and local files. Splitting, merging and changing containers preserve the original codecs and source files. Try MKV if MP4 does not support your codecs.
+
+For troubleshooting, export diagnostics under **Settings → General**. The local JSON file includes only the version, platform, transfer settings, task counts and up to 200 recent events from this session. Review the report before sharing it.
 
 ### Automatic updates
 

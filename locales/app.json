@@ -56,6 +56,6 @@
   "update.error": {"zh":"无法检查更新，请稍后重试。","en":"Couldn’t check for updates. Try again later.","ja":"アップデートを確認できませんでした。後でもう一度お試しください。"},
   "update.packaged": {"zh":"请在打包后的 DownKyi 中检查更新。","en":"Open the packaged DownKyi app to check for updates.","ja":"パッケージ版の DownKyi でアップデートを確認してください。"},
   "update.ask": {"zh":"下载完成后检查更新？","en":"Check for updates after downloads finish?","ja":"ダウンロードの完了後にアップデートを確認しますか？"},
-  "update.idle": {"zh":"等下载和合并任务结束或暂停后，再检查新版本。","en":"DownKyi will check after downloads and merges finish or pause.","ja":"ダウンロードと結合が完了または一時停止してから、新しいバージョンを確認します。"},
+  "update.idle": {"zh":"等下载和媒体处理结束或暂停后，再检查新版本。","en":"DownKyi will check after downloads and media operations finish or pause.","ja":"ダウンロードとメディア処理が完了または一時停止してから、新しいバージョンを確認します。"},
   "update.defer": {"zh":"稍后检查","en":"Check later","ja":"後で確認"}
 }
