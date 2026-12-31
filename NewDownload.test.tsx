@@ -1,5 +1,88 @@
 import { expect, open, test } from "nsh/test";
 
+const selectionFixture = "./tests/fixtures/selection.tsx";
+
+test("resolves several pasted links, drops identical sources and CIDs, and keeps usable entries", async () => {
+  const app = await open(selectionFixture, { platform: "macos", locale: "zh-CN", width: 840, height: 700,
+    clipboard: "  BV1234567890\nav42  AV404\n【合集】https://www.bilibili.com/bangumi/play/ep5\nbv1234567890\n" });
+  await app.press("粘贴并解析");
+  await app.waitUntil(() => app.enabled("加入 2 个下载任务"));
+  expect(app.texts().some((s) => s.includes("1 项解析失败") && s.includes("模拟解析失败"))).toBe(true);
+  await app.press("加入 2 个下载任务");
+  await app.waitFor("已加入 2 个任务");
+  expect(app.texts().join(" ")).toContain("来源 4 · 媒体 2 · 提交 BV1234567890-0/80/7, https://www.bilibili.com/bangumi/play/ep5-0/80/7");
+});
+
+test("blocks admission on lookup errors and requires new consent if a file appears after preview", async () => {
+  const app = await open(selectionFixture, { platform: "linux", locale: "zh-CN", width: 840, height: 600 });
+  await app.type("id:content-address", "av500"); await app.press("解析内容");
+  await app.waitFor("无法读取下载记录");
+  expect(app.enabled("加入 1 个下载任务")).toBe(false);
+  expect(app.texts().join(" ")).toContain("来源 1 · 媒体 0");
+  await app.press("重试");
+  await app.waitUntil(() => app.enabled("加入 1 个下载任务"));
+  await app.clear("id:content-address"); await app.type("id:content-address", "av409");
+  await app.press("解析内容");
+  await app.waitUntil(() => app.enabled("加入 1 个下载任务"));
+  await app.press("加入 1 个下载任务");
+  await app.waitFor("已下载");
+  expect(app.enabled("加入 0 个下载任务")).toBe(false);
+  await app.press("1. 第 1 集");
+  await app.waitFor("重新下载已完成的 1 项，保留原文件");
+  expect(app.enabled("加入 1 个下载任务")).toBe(false);
+  await app.press("重新下载已完成的 1 项，保留原文件");
+  await app.press("加入 1 个下载任务");
+  await app.waitFor("已加入 1 个任务");
+  expect(app.texts().join(" ")).toContain("提交 av409-0/80/7/force");
+});
+
+test("fills gaps and explicitly confirms fresh copies only for completed files", async () => {
+  const app = await open(selectionFixture, { platform: "macos", locale: "zh-CN", colorScheme: "dark", width: 1060, height: 960 });
+  await app.type("id:content-address", "ss1"); await app.press("解析内容");
+  await app.waitUntil(() => app.enabled("加入 2 个下载任务"));
+  for (const label of ["已下载", "本地文件丢失", "已在下载队列", "已有暂停任务", "已有失败任务"]) {
+    await app.waitFor(label);
+  }
+  expect(app.texts().join(" ")).toContain("来源 1 · 媒体 2");
+  await app.press("仅选丢失");
+  expect(app.accessibility("role:checkbox[2. 第 2 集]")?.checked).toBe("true");
+  expect(app.accessibility("role:checkbox[4. 第 4 集]")?.checked).toBe("false");
+  await app.press("仅选未下载");
+  expect(app.accessibility("role:checkbox[2. 第 2 集]")?.checked).toBe("false");
+  expect(app.accessibility("role:checkbox[4. 第 4 集]")?.checked).toBe("true");
+  await app.press("一键补集");
+  await app.waitUntil(() => app.enabled("加入 2 个下载任务"));
+  await app.press("全选分集");
+  await app.waitFor("重新下载已完成的 1 项，保留原文件");
+  expect(app.enabled("加入 3 个下载任务")).toBe(false);
+  await app.press("重新下载已完成的 1 项，保留原文件");
+  await app.waitUntil(() => app.enabled("加入 3 个下载任务"));
+  await app.press("加入 3 个下载任务");
+  await app.waitFor("已加入 3 个任务");
+  expect(app.texts().join(" ")).toContain("提交 ss1-0/80/7/force, ss1-1/80/7, ss1-3/80/7");
+});
+
+test("rechecks output, quality and codec while preserving explicit episode choices", async () => {
+  const app = await open(selectionFixture, { platform: "windows", locale: "zh-CN", width: 980, height: 910 });
+  await app.type("id:content-address", "ss1"); await app.press("解析内容");
+  await app.waitUntil(() => app.enabled("加入 2 个下载任务"));
+  await app.press("2. 第 2 集");
+  await app.press("封面");
+  await app.waitUntil(() => app.enabled("加入 5 个下载任务"));
+  await app.press("封面");
+  await app.waitUntil(() => app.enabled("加入 1 个下载任务"));
+  await app.press("3. 第 3 集");
+  expect(app.enabled("加入 2 个下载任务")).toBe(false);
+  await app.press("id:episode-format-ss1-2"); await app.press("HEVC");
+  await app.waitUntil(() => app.enabled("加入 2 个下载任务"));
+  await app.press("1. 第 1 集");
+  await app.press("id:episode-quality-ss1-0"); await app.press("720P 高清");
+  await app.waitUntil(() => app.enabled("加入 3 个下载任务"));
+  await app.press("加入 3 个下载任务");
+  await app.waitFor("已加入 3 个任务");
+  expect(app.texts().join(" ")).toContain("提交 ss1-0/64/7, ss1-2/80/12, ss1-3/80/7");
+});
+
 test("selects episodes and quality in one form and submits without a prepare step", async () => {
   const app = await open("./tests/fixtures/new-download.tsx", { platform: "macos", locale: "zh-CN", width: 1100, height: 900 });
   await app.type("id:content-address", "one"); await app.press("解析内容");

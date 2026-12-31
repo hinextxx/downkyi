@@ -97,3 +97,59 @@ test("updates only live progress and focuses and selects the search query with F
   expect(app.value("id:task-search")).toBe("");
   await app.waitFor("04 已完成");
 });
+
+test("targets the whole group even across pages and freezes its IDs before removal", async () => {
+  const app = await open("./tests/fixtures/queue-pages.tsx", { platform: "macos", locale: "zh-CN", width: 840, height: 600 });
+  await app.waitFor("已完成 97 / 100");
+  await app.press("label:整组操作：示例剧集");
+  await app.press("重试组内失败项");
+  await app.waitFor("retry/series/");
+  await app.type("id:task-search", "分集 101");
+  await app.waitFor("role:checkbox[分集 101]");
+  await app.press("label:整组操作：示例剧集");
+  app.onDialog(() => "取消");
+  await app.press("移除整组…");
+  await app.waitUntil(() => app.dialogs().length > 0);
+  expect(app.dialogs()[0].message).toContain("包含其他页");
+  expect(app.texts()).toContain("分集 101");
+  app.onDialog(() => "移除");
+  await app.press("label:整组操作：示例剧集");
+  await app.press("移除整组…");
+  await app.waitFor("remove/ids/100");
+  await app.clear("id:task-search");
+  await app.waitFor("另一部作品");
+  await app.waitFor("新加入的分集");
+  expect(app.texts()).not.toContain("分集 1");
+});
+
+test("moves a queued item to the front and limits selected commands to checked rows", async () => {
+  const app = await open("./tests/fixtures/queue-pages.tsx", { platform: "macos", locale: "zh-CN", width: 1100, height: 760, colorScheme: "dark" });
+  await app.waitFor("排队第 2 位");
+  await app.press("label:移到队首：分集 1");
+  await app.waitFor("first/ids/0");
+  await app.press("role:checkbox[分集 1]");
+  await app.press("role:checkbox[分集 3]");
+  await app.press("所选操作 (2)");
+  await app.press("优先下载所选");
+  await app.waitFor("first/ids/0,2");
+  await app.press("所选操作 (2)");
+  await app.press("暂停所选");
+  await app.waitFor("pause/ids/0,2");
+  await app.press("所选操作 (2)");
+  await app.press("开始所选");
+  await app.waitFor("start/ids/0,2");
+});
+
+test("returns to the preceding page when the last page becomes empty", async () => {
+  const app = await open("./tests/fixtures/queue-pages.tsx", { platform: "macos", locale: "zh-CN", width: 840, height: 600 });
+  await app.waitFor("第 1 / 2 页 · 共 101 项");
+  await app.press("下一页");
+  await app.waitFor("第 2 / 2 页 · 共 101 项");
+  await app.press("全选可见");
+  app.onDialog(() => "移除");
+  await app.press("移除所选 (1)…");
+  await app.waitFor("remove/ids/100");
+  await app.waitFor("显示 100 / 100 项任务");
+  await app.waitFor("分集 1");
+  expect(app.texts()).not.toContain("下一页");
+});

@@ -1,7 +1,7 @@
 //! Session-only event log. No free-form text from files, users, responses or errors.
 use crate::{
     Error, Result,
-    model::{Phase, Settings, now_ms},
+    model::{Settings, now_ms},
 };
 use serde::Serialize;
 use serde_json::json;
@@ -57,15 +57,7 @@ impl Diagnostics {
         });
     }
 
-    pub fn report(
-        &self,
-        settings: &Settings,
-        phases: impl Iterator<Item = Phase>,
-    ) -> serde_json::Value {
-        let mut tasks = BTreeMap::new();
-        for phase in phases.filter(|p| *p != Phase::Deleted) {
-            *tasks.entry(phase.as_str()).or_insert(0u32) += 1;
-        }
+    pub fn report(&self, settings: &Settings, tasks: BTreeMap<String, u32>) -> serde_json::Value {
         let events = self.0.lock().unwrap_or_else(|e| e.into_inner());
         json!({
             "version":env!("CARGO_PKG_VERSION"), "os":std::env::consts::OS, "arch":std::env::consts::ARCH,

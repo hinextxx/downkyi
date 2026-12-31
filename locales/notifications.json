@@ -1,0 +1,8 @@
+{
+  "_version": 2,
+  "notify.enabled": {"zh":"下载完成后发送系统通知","en":"Notify me when downloads finish","ja":"ダウンロード完了時にシステム通知を表示","zh-Hant":"下載完成後傳送系統通知"},
+  "notify.one": {"zh":"1 个下载任务已完成","en":"1 download finished","ja":"ダウンロードが1件完了しました","zh-Hant":"1 個下載任務已完成"},
+  "notify.many": {"zh":"%{count} 个下载任务已完成","en":"%{count} downloads finished","ja":"ダウンロードが%{count}件完了しました","zh-Hant":"%{count} 個下載任務已完成"},
+  "notify.denied": {"zh":"请在系统设置中允许 DownKyi 发送通知。","en":"Allow DownKyi notifications in system settings.","ja":"システム設定で DownKyi の通知を許可してください。","zh-Hant":"請在系統設定中允許 DownKyi 傳送通知。"},
+  "notify.unavailable": {"zh":"当前环境无法发送系统通知。","en":"System notifications are unavailable here.","ja":"この環境ではシステム通知を利用できません。","zh-Hant":"目前環境無法傳送系統通知。"}
+}

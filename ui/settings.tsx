@@ -4,6 +4,7 @@ import { Desktop } from "downkyi/native";
 import { Action, Check, Choice, ErrorMessage, Field, OptionGroup, RadioOption, Section, NavItem, SectionTabs } from "./controls";
 import { OutputOptions, VideoOptions, defaultOutput, hasOutput, type VideoDefaults, LabeledChoice } from "./download-options";
 import { appearance, language, selectAppearance, selectLanguage } from "./preferences";
+import { allowNotifications, notificationIssue } from "./notifications";
 import { panelEnter } from "./motion";
 import { backend, perform, snapshot } from "./state";
 import { checking, deferred, installedVersion, requestUpdate } from "./updates";
@@ -31,6 +32,19 @@ export function SettingsPage() {
   }
   const embedCover = signal(initial?.embedCover ?? true);
   const autoQuality = signal(initial?.autoQuality ?? false);
+  const notifyCompleted = signal(initial?.notifyCompleted ?? false);
+  const asking = signal(false);
+  async function setNotifications(value: boolean) {
+    if (asking()) return;
+    if (value) {
+      asking.set(true);
+      const allowed = await allowNotifications();
+      asking.set(false);
+      if (!allowed) return;
+    } else { notificationIssue.set(null); }
+    notifyCompleted.set(value);
+    markEdited();
+  }
   const checkUpdates = signal(initial?.checkUpdatesOnLaunch ?? true);
   const version = installedVersion ?? appInfo().version;
   const concurrency = signal(String(initial?.maxDownloads ?? 3));
@@ -90,7 +104,7 @@ export function SettingsPage() {
         proxyMode: proxyMode(), proxyAddress: proxyMode() === "custom" ? proxyAddress().trim() : "",
         globalLimit: Number(globalLimit()), taskLimit: Number(taskLimit()), outputDir: directory(),
         maxDownloads: Number(concurrency()), groupByTitle: groupByTitle(), namingTemplate: template().trim(),
-        embedCover: embedCover(), autoQuality: autoQuality(), checkUpdatesOnLaunch: checkUpdates() });
+        embedCover: embedCover(), autoQuality: autoQuality(), checkUpdatesOnLaunch: checkUpdates(), notifyCompleted: notifyCompleted() });
       if (revision === editRevision) saved.set(true);
     } finally { saving.set(false); }
   });
@@ -132,6 +146,9 @@ export function SettingsPage() {
           <Text class="text-muted-foreground text-sm">{template().trim() ? t("files.override") : t("settings.naming")}</Text>
           <Check label={t("settings.embed")} checked={embedCover()} onChange={(value) => { embedCover.set(value); markEdited(); }} />
           <Check label={t("settings.autoQuality")} checked={autoQuality()} onChange={(value) => { autoQuality.set(value); markEdited(); }} />
+          <Check label={t("notify.enabled")} checked={notifyCompleted()} disabled={asking() || saving()}
+            onChange={(value) => { void setNotifications(value); }} />
+          <If when={notificationIssue()}><Text class="text-muted-foreground text-sm">{notificationIssue() === "denied" ? t("notify.denied") : t("notify.unavailable")}</Text></If>
           <Field label={t("settings.parallel")} value={concurrency()} onChange={(value) => { concurrency.set(value); markEdited(); }} />
         </Section>
         <Section title={t("about.title")} compact>
@@ -223,6 +240,6 @@ export function SettingsPage() {
         </Section>
       </View></Scroll>
     </If>
-    <View class="flex-row gap-3 items-center"><Action label={t("settings.save")} disabled={saving() || (section() === "network" && !validProxy())} primary onPress={() => { void save(); }} /><If when={saved()}><Text class="text-muted-foreground text-sm">{t("settings.saved")}</Text></If></View>
+    <View class="flex-row gap-3 items-center"><Action label={t("settings.save")} disabled={asking() || saving() || (section() === "network" && !validProxy())} primary onPress={() => { void save(); }} /><If when={saved()}><Text class="text-muted-foreground text-sm">{t("settings.saved")}</Text></If></View>
   </View>;
 }

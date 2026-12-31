@@ -31,6 +31,7 @@
   "core.互动视频的剧情数据不完整或包含暂不支持的玩法": {"zh":"互动视频的剧情数据不完整或包含暂不支持的玩法","en":"The interactive video has missing story data or unsupported features.","ja":"ストーリー情報が不完全か、未対応の操作が含まれています。","zh-Hant":"互動影片的劇情資料不完整或包含暫不支援的玩法"},
   "core.互动视频需要勾选视频": {"zh":"互动视频需要勾选视频","en":"Select Video for interactive content.","ja":"インタラクティブ動画では「映像」を選択してください。","zh-Hant":"互動影片需要勾選影片"},
   "core.任务不存在": {"zh":"任务不存在","en":"Download not found","ja":"ダウンロードが見つかりません","zh-Hant":"任務不存在"},
+  "core.已下载相同内容": {"zh":"已下载相同内容","en":"Already downloaded","ja":"ダウンロード済みです","zh-Hant":"已下載相同內容"},
   "core.任务仍在停止，请稍后重试": {"zh":"任务仍在停止，请稍后重试","en":"Still stopping. Try again shortly.","ja":"停止処理中です。しばらくしてから再試行してください。","zh-Hant":"任務仍在停止，請稍後重試"},
   "core.任务已发生变化，请刷新后重试": {"zh":"任务已发生变化，请刷新后重试","en":"The download changed. Refresh and try again.","ja":"ダウンロードが変更されました。更新して再試行してください。","zh-Hant":"任務已有變更，請重新整理後重試"},
   "core.任务文件不在保存目录内": {"zh":"任务文件不在保存目录内","en":"The file is outside the download folder.","ja":"ファイルが保存先フォルダの外にあります。","zh-Hant":"任務檔案不在儲存資料夾內"},

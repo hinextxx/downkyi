@@ -94,11 +94,13 @@ test("validates concurrency and persists download and startup update settings", 
   const cover = "role:checkbox[下载封面时也将 JPEG 嵌入 MP4 视频]";
   const quality = "role:checkbox[所选画质或编码不可用时自动使用最高可用画质]";
   const updates = "role:checkbox[启动时自动检查更新]";
+  const notifications = "role:checkbox[下载完成后发送系统通知]";
   const count = "label:同时下载任务数（1–16，重启后生效）";
   const app = await openSettings();
   expect(app.accessibility(cover)?.checked).toBe("true");
   expect(app.accessibility(quality)?.checked).toBe("false");
   expect(app.accessibility(updates)?.checked).toBe("true");
+  expect(app.accessibility(notifications)?.checked).toBe("false");
   await app.press(updates);
   expect(app.accessibility(updates)?.checked).toBe("false");
   await app.press(cover);

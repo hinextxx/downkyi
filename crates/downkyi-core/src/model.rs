@@ -72,13 +72,33 @@ impl ContentSelection {
     }
     pub fn key(&self) -> String {
         format!(
-            "{}{}{}{}{}{}",
+            "{}{}{}{}{}{}:{}:{}:{}:{}",
             self.video as u8,
             self.audio as u8,
             self.danmaku as u8,
             self.subtitle as u8,
             self.cover as u8,
-            if self.nfo { "N" } else { "" }
+            self.nfo as u8,
+            if self.audio {
+                &self.audio_preference
+            } else {
+                ""
+            },
+            if self.subtitle {
+                &self.subtitle_language
+            } else {
+                ""
+            },
+            if self.subtitle {
+                &self.subtitle_type
+            } else {
+                ""
+            },
+            if self.danmaku {
+                &self.danmaku_format
+            } else {
+                ""
+            }
         )
     }
 }
@@ -168,7 +188,16 @@ pub struct DownloadPlan {
 }
 impl DownloadPlan {
     pub fn identity(&self) -> String {
-        format!("{}:{}", self.page.cid, self.selection.key())
+        let (quality, codec) = if self.selection.video {
+            (self.quality, self.codec)
+        } else {
+            (0, 0)
+        };
+        format!(
+            "{}:{}:{quality}:{codec}",
+            self.page.cid,
+            self.selection.key()
+        )
     }
     pub fn output_paths(&self) -> Vec<PathBuf> {
         if self.page.kind == "interactive" {
@@ -252,6 +281,9 @@ pub struct Publication {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Task {
+    /// Negative ranks move waiting work ahead of the normal FIFO.
+    #[serde(default)]
+    pub queue_order: i64,
     pub id: String,
     pub plan: DownloadPlan,
     pub phase: Phase,
@@ -269,6 +301,16 @@ pub struct Task {
     pub publications: Vec<Publication>,
 }
 impl Task {
+    /// The same stable group key is used by persisted searches and the queue UI.
+    pub fn group_key(&self) -> String {
+        let page = &self.plan.page;
+        if page.kind == "video" && !page.aid.is_empty() {
+            format!("av{} {}", page.aid, page.bvid)
+        } else {
+            format!("{}:{}", page.kind, page.content_name())
+        }
+    }
+
     pub fn new(plan: DownloadPlan) -> Result<Self> {
         plan.selection.validate()?;
         if plan
@@ -283,6 +325,7 @@ impl Task {
         }
         Ok(Self {
             id: uuid::Uuid::new_v4().to_string(),
+            queue_order: 0,
             plan,
             phase: Phase::Queued,
             version: 0,
@@ -341,6 +384,8 @@ pub struct Settings {
     pub auto_quality: bool,
     #[serde(default = "enabled")]
     pub check_updates_on_launch: bool,
+    #[serde(default)]
+    pub notify_completed: bool,
 }
 fn enabled() -> bool {
     true
@@ -365,6 +410,7 @@ impl Default for Settings {
             embed_cover: true,
             auto_quality: false,
             check_updates_on_launch: true,
+            notify_completed: false,
         }
     }
 }

@@ -26,7 +26,9 @@ const feedTitle = (feed: Feed) => {
 export function createLibrary(api: Pick<Backend, "libraryPage">, refreshSession: () => Promise<void>) {
   const location = signal(first("favorites")), parent = signal<Location | null>(null);
   const result = signal<LibraryPageView | null>(null), loading = signal(false), failure = signal("");
-  const filter = signal(""), selected = signal(new Set<string>());
+  // Hold only selected rows from other pages. The address retains the linked
+  // episode / part and deduplicates a row seen again under another cursor.
+  const filter = signal(""), selected = signal(new Map<string, LibraryItem>());
   const feed = () => location().feed;
   const section = () => {
     const source = parent()?.feed ?? feed();
@@ -36,14 +38,15 @@ export function createLibrary(api: Pick<Backend, "libraryPage">, refreshSession:
     const query = filter().trim().toLowerCase();
     return (result()?.items ?? []).filter((r) => !query || [r.title, r.author, r.detail, r.address].some((v) => v.toLowerCase().includes(query)));
   });
-  const chosen = computed(() => visible().filter((r) => selected().has(r.address)));
+  const chosen = computed(() => [...selected().values()]);
   let generation = 0, account = "";
-  function reset() {
+  function reset(keepSelection = false) {
     generation++; result.set(null); loading.set(false); failure.set("");
-    selected.set(new Set()); filter.set("");
+    if (!keepSelection) selected.set(new Map());
+    filter.set("");
   }
   async function load(where: Location) {
-    reset();
+    reset(where.feed === location().feed && where.target === location().target);
     location.set(where);
     if (!account && personal(where)) return;
     const token = generation;
@@ -117,10 +120,12 @@ export function LibraryPage(props: {
     return b.result()?.title || b.location().name || feedTitle(b.feed());
   };
   const enter = createMotion({ enter: panelEnter });
-  function toggle(row: LibraryItem, value: boolean) {
+  function toggle(rows: LibraryItem[], value: boolean) {
     b.selected.update((old) => {
-      const next = new Set(old);
-      if (value) next.add(row.address); else next.delete(row.address);
+      const next = new Map(old);
+      for (const row of rows) {
+        if (value) next.set(row.address, row); else next.delete(row.address);
+      }
       return next;
     });
   }
@@ -156,12 +161,8 @@ export function LibraryPage(props: {
               value={b.filter()} onChange={(v) => b.filter.set(v)} /></View>
             <If when={b.filter()}><Action size="small" label={t("library.clear")} onPress={() => b.filter.set("")} /></If>
             <If when={!isFolderList() && b.visible().length}>
-              <Check label={b.filter() ? t("task.selectVisible") : t("library.select")} checked={b.chosen().length === b.visible().length}
-                onChange={(value) => {
-                  const next = new Set(b.selected());
-                  for (const r of b.visible()) { if (value) next.add(r.address); else next.delete(r.address); }
-                  b.selected.set(next);
-                }} />
+              <Check label={b.filter() ? t("task.selectVisible") : t("library.select")} checked={b.visible().every((row) => b.selected().has(row.address))}
+                onChange={(value) => toggle(b.visible(), value)} />
             </If>
           </View>
         </If>
@@ -173,7 +174,7 @@ export function LibraryPage(props: {
               {(row) => <View class={`flex-row items-center gap-3 border-b border-border px-2 py-2 ${controlFeedback} ${b.selected().has(row().address) ? "bg-muted" : "hover:bg-accent/50"}`}>
                 <View class="flex-1 min-w-0 gap-1">
                   <If when={isFolderList()} else={<Check label={row().title} lines={2} checked={b.selected().has(row().address)}
-                    onChange={(checked) => toggle(row(), checked)} />}>
+                    onChange={(checked) => toggle([row()], checked)} />}>
                     <Text class="text-sm text-foreground font-semibold" style={{ numberOfLines: 2 }}>{row().title}</Text>
                   </If>
                   <If when={metadata(row(), b.feed())}>
@@ -193,7 +194,10 @@ export function LibraryPage(props: {
           <Action label={t("library.next")} size="small" disabled={b.loading() || !b.result()?.next} onPress={() => b.page(true)} />
         </If>
         <View class="flex-1" />
-        <If when={!isFolderList() && b.result()?.items.length}>
+        <If when={!isFolderList() && (b.result()?.items.length || b.chosen().length)}>
+          <If when={b.chosen().length}>
+            <Action size="small" label={t("selection.clear")} onPress={() => b.selected.set(new Map())} />
+          </If>
           <Action primary label={t("library.prepare", { count: b.chosen().length })} disabled={!b.chosen().length}
             onPress={() => { if (b.chosen().length) props.onChoose(b.chosen()); }} />
         </If>

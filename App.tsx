@@ -3,7 +3,7 @@ import { t } from "nsh/i18n";
 import { cleanup, effect, keymap, mount, signal, Text, View } from "nsh";
 import { Application, Menu, currentWindow, isAvailable } from "nsh/desktop";
 import { Action, ErrorMessage } from "./ui/controls";
-import { backend, error, pollProgress, ready, refresh, snapshot } from "./ui/state";
+import { backend, error, pollProgress, queueBusy, ready, refresh, snapshot } from "./ui/state";
 import { createWorkspace, NewDownload, Sidebar } from "./ui/new-download";
 import { TasksPage } from "./ui/tasks";
 import { ToolboxPage } from "./ui/toolbox";
@@ -11,6 +11,7 @@ import { SettingsPage } from "./ui/settings";
 import { AccountPage } from "./ui/account";
 import { flushPreferences, restorePreferences, watchRegionalLanguage } from "./ui/preferences";
 import { installedVersion, requestUpdate, updateOffer, watchUpdates } from "./ui/updates";
+import { watchCompletions } from "./ui/notifications";
 import { UpdateDialog } from "./ui/update-dialog";
 
 function App() {
@@ -50,16 +51,21 @@ function App() {
   }
   watchRegionalLanguage();
   void initialize();
-  const timer = setInterval(() => {
-    if (!ready() || refreshing || disposed || quitting) return;
-    refreshing = true;
-    void pollProgress()
-      .catch((cause) => { if (!disposed) error.set(String(cause)); }).finally(() => { refreshing = false; });
-  }, 500);
-  cleanup(() => { disposed = true; clearInterval(timer); });
+  effect(() => {
+    if (!ready() || !queueBusy()) return;
+    const timer = setInterval(() => {
+      if (refreshing || disposed || quitting) return;
+      refreshing = true;
+      void pollProgress()
+        .catch((cause) => { if (!disposed) error.set(String(cause)); }).finally(() => { refreshing = false; });
+    }, 500);
+    return () => clearInterval(timer);
+  });
+  cleanup(() => { disposed = true; });
   keymap.bind("mod+n", () => { if (!updateOffer()) newDownload(); });
   if (isAvailable) {
     watchUpdates();
+    watchCompletions(snapshot, () => { if (!updateOffer()) page.set("tasks"); });
     cleanup(Application.on("quitRequest", () => { void quit(); }));
     cleanup(Application.on("quit", shutdown));
     const window = currentWindow();

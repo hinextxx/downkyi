@@ -1,3 +1,6 @@
+mod matching;
+mod queue;
+
 use crate::{
     Error, Result,
     artifacts::{self, output},
@@ -21,7 +24,7 @@ use std::{
 };
 use tokio::{
     fs,
-    sync::{Mutex, Notify, RwLock, Semaphore},
+    sync::{Mutex, Notify, RwLock},
 };
 use tokio_util::sync::CancellationToken;
 
@@ -38,6 +41,7 @@ pub struct PreparedPage {
 pub struct Snapshot<T = Task> {
     pub tasks: Vec<T>,
     pub revision: u32,
+    pub completed: u32,
     pub settings: Settings,
     pub session: Session,
 }
@@ -86,7 +90,8 @@ pub struct Engine {
     pub bilibili: Bilibili,
     controls: Mutex<HashMap<String, CancellationToken>>,
     bandwidth: Arc<Bandwidth>,
-    workers: Semaphore,
+    available: Arc<Notify>,
+    completed: AtomicU32,
     stopped: Notify,
     shutdown: CancellationToken,
 }
@@ -131,18 +136,23 @@ impl Engine {
         };
         let bilibili = Bilibili::with_route(cookie, &settings.proxy)?;
         let mut tasks = BTreeMap::new();
-        for mut task in store.list().await? {
-            if uuid::Uuid::parse_str(&task.id).is_err() {
-                return Err(Error::Invalid("任务标识无效".into()));
+        // Only a commit interrupted before staging cleanup needs its files revisited.
+        let mut after = String::new();
+        loop {
+            let pending = store.cleanup_batch(&after).await?;
+            if pending.is_empty() {
+                break;
             }
-            if task.phase == Phase::Completed && !task.publications.is_empty() {
-                let dir = staging(&task);
-                if task.publications.iter().all(|p| p.staged.starts_with(&dir))
-                    && fs::try_exists(&dir).await.unwrap_or(false)
-                {
-                    let _ = fs::remove_dir_all(&dir).await;
+            let mut cleaned = Vec::new();
+            for task in &pending {
+                if clean_staging(task).await {
+                    cleaned.push(task.id.as_str());
                 }
+                after.clone_from(&task.id);
             }
+            store.clear_cleanup(&cleaned).await?;
+        }
+        for mut task in store.live().await? {
             if task.phase == Phase::Downloading {
                 task.transition(Phase::Pausing)?;
             }
@@ -171,43 +181,73 @@ impl Engine {
             commands: Mutex::new(()),
             bilibili,
             controls: Mutex::new(HashMap::new()),
-            workers: Semaphore::new(workers),
+            available: Arc::new(Notify::new()),
+            completed: AtomicU32::new(0),
             stopped: Notify::new(),
             shutdown: CancellationToken::new(),
         });
-        let queued = engine
-            .tasks
-            .read()
-            .await
-            .values()
-            .filter(|t| t.phase == Phase::Queued)
-            .map(|t| t.id.clone())
-            .collect::<Vec<_>>();
-        for id in queued {
-            engine.schedule(id).await;
-        }
+        engine.start_workers(workers);
         Ok(engine)
     }
+    /// The live queue only. Read completed records by id or through task_page.
     pub async fn snapshot(&self) -> Snapshot {
         self.project(Task::clone).await
     }
 
+    pub async fn task(&self, id: &str) -> Result<Task> {
+        if let Some(t) = self.tasks.read().await.get(id) {
+            return Ok(t.clone());
+        }
+        self.store.lock().await.task(id).await
+    }
+
+    pub async fn task_page(
+        &self,
+        query: &str,
+        phase: &str,
+        oldest: bool,
+        offset: u32,
+        limit: u32,
+    ) -> Result<(Vec<Task>, u32)> {
+        let store = self.store.lock().await;
+        let (mut page, total) = store.task_page(query, phase, oldest, offset, limit).await?;
+        // Hold the same writer lock until phases and volatile progress agree.
+        let tasks = self.tasks.read().await;
+        for row in &mut page {
+            if let Some(live) = tasks.get(&row.id) {
+                *row = live.clone();
+            }
+        }
+        Ok((page, total))
+    }
+
+    pub async fn group_ids(&self, group: &str) -> Result<Vec<String>> {
+        self.store.lock().await.group_ids(group).await
+    }
+
+    pub async fn group_counts(&self, groups: &[String]) -> Result<HashMap<String, (u32, u32)>> {
+        self.store.lock().await.group_counts(groups).await
+    }
+
+    pub async fn existing_tasks(&self, cids: &[String]) -> Result<Vec<Task>> {
+        self.store.lock().await.existing_tasks(cids).await
+    }
+
     /// Polling a list should not copy playlists, staging paths and file manifests.
     pub async fn project<T>(&self, project: impl Fn(&Task) -> T) -> Snapshot<T> {
-        let (tasks, revision) = {
+        let (tasks, revision, completed) = {
             let store = self.tasks.read().await;
-            let mut rows: Vec<_> = store
-                .values()
-                .filter(|t| t.phase != Phase::Deleted)
-                .collect();
+            let mut rows: Vec<_> = store.values().collect();
             rows.sort_by_key(|t| std::cmp::Reverse(t.created_at));
             (
                 rows.into_iter().map(project).collect(),
                 self.revision.load(Ordering::Relaxed),
+                self.completed.load(Ordering::Relaxed),
             )
         };
         Snapshot {
             revision,
+            completed,
             tasks,
             settings: self.settings.read().await.clone(),
             session: self.session.read().await.clone(),
@@ -217,7 +257,14 @@ impl Engine {
     // the list, so progress polling can look up just the active IDs.
     async fn replace_task(&self, task: &Task) {
         let mut tasks = self.tasks.write().await;
-        tasks.insert(task.id.clone(), task.clone());
+        if matches!(task.phase, Phase::Completed | Phase::Deleted) {
+            tasks.remove(&task.id);
+            if task.phase == Phase::Completed {
+                self.completed.fetch_add(1, Ordering::Relaxed);
+            }
+        } else {
+            tasks.insert(task.id.clone(), task.clone());
+        }
         self.revision.fetch_add(1, Ordering::Relaxed);
     }
 
@@ -331,8 +378,20 @@ impl Engine {
         self: &Arc<Self>,
         page: ContentPage,
         selection: ContentSelection,
+        quality: u32,
+        codec: u32,
+    ) -> Result<String> {
+        self.enqueue_checked(page, selection, quality, codec, false)
+            .await
+    }
+
+    pub async fn enqueue_checked(
+        self: &Arc<Self>,
+        page: ContentPage,
+        selection: ContentSelection,
         mut quality: u32,
         mut codec: u32,
+        mut force: bool,
     ) -> Result<String> {
         let _operation = self.operation().await?;
         selection.validate()?;
@@ -372,6 +431,8 @@ impl Engine {
                 let best = playback
                     .fallback(quality)
                     .ok_or_else(|| Error::Invalid("没有可下载的视频轨道".into()))?;
+                // Consent to make an extra copy applies only to the stream shown.
+                force = false;
                 quality = best.id;
                 codec = best.codec;
             }
@@ -436,96 +497,65 @@ impl Engine {
         })?;
         {
             let store = self.store.lock().await;
+            // Check again after quality fallback, under the same writer lock as admission.
+            Self::check_admission(&store, &task.plan, force).await?;
             self.diagnostics
                 .observe("admit", store.admit(&mut task).await)?;
             self.replace_task(&task).await;
         }
         // Handoff belongs to the committed operation, not to the screen's lifetime.
-        self.schedule(task.id.clone()).await;
+        self.available.notify_one();
         Ok(task.id)
     }
-    async fn schedule(self: &Arc<Self>, id: String) {
-        let cancel = self.shutdown.child_token();
-        {
-            let mut controls = self.controls.lock().await;
-            if controls.contains_key(&id) {
-                return;
-            }
-            controls.insert(id.clone(), cancel.clone());
-        }
-        let engine = self.clone();
-        tokio::spawn(async move {
-            let permit =
-                tokio::select! {_=cancel.cancelled()=>None,p=engine.workers.acquire()=>p.ok()};
-            if let Some(_permit) = permit
-                && engine
-                    .change(&id, |t| {
-                        t.transition(Phase::Downloading)?;
-                        t.status = if t.received > 0 || !t.publications.is_empty() {
-                            "正在核对续传进度"
+    async fn run_download(self: &Arc<Self>, id: &str, cancel: &CancellationToken) {
+        let result = self.execute(id, cancel).await;
+        self.diagnostics.record("download", result.as_ref().err());
+        let finish = self
+            .change(id, |t| {
+                match result {
+                    Ok(()) => {
+                        if matches!(t.phase, Phase::Downloading | Phase::Pausing) {
+                            t.transition(Phase::Completed)?;
+                            t.published = t.publications.iter().map(|p| p.target.clone()).collect();
+                            if t.total > 0 {
+                                t.received = t.total;
+                            }
+                            if !t.status.starts_with("已输出") {
+                                t.status = "下载完成".into();
+                            }
                         } else {
-                            "正在准备资源"
+                            return Err(Error::Cancelled);
                         }
-                        .into();
-                        Ok(())
-                    })
-                    .await
-                    .is_ok()
-            {
-                let result = engine.execute(&id, &cancel).await;
-                engine.diagnostics.record("download", result.as_ref().err());
-                let finish = engine
-                    .change(&id, |t| {
-                        match result {
-                            Ok(()) => {
-                                if matches!(t.phase, Phase::Downloading | Phase::Pausing) {
-                                    t.transition(Phase::Completed)?;
-                                    t.published =
-                                        t.publications.iter().map(|p| p.target.clone()).collect();
-                                    if t.total > 0 {
-                                        t.received = t.total;
-                                    }
-                                    if !t.status.starts_with("已输出") {
-                                        t.status = "下载完成".into();
-                                    }
-                                } else {
-                                    return Err(Error::Cancelled);
-                                }
-                            }
-                            Err(Error::Cancelled) => {
-                                if t.phase == Phase::Downloading {
-                                    t.transition(Phase::Pausing)?;
-                                }
-                                if t.phase == Phase::Pausing {
-                                    t.transition(Phase::Paused)?;
-                                    t.status = "已暂停".into();
-                                }
-                            }
-                            Err(error) => {
-                                if matches!(t.phase, Phase::Downloading | Phase::Pausing) {
-                                    t.transition(Phase::Failed)?;
-                                    t.status = "下载失败".into();
-                                    t.error = error.download_feedback();
-                                }
-                            }
-                        }
-                        Ok(())
-                    })
-                    .await;
-                if let Ok(task) = finish {
-                    if task.phase == Phase::Completed
-                        && let Err(error) = fs::remove_dir_all(staging(&task)).await
-                    {
-                        eprintln!("Completed task staging cleanup failed: {}", error.kind());
                     }
-                } else {
-                    eprintln!("Download final state could not be committed; checkpoints retained");
+                    Err(Error::Cancelled) => {
+                        if t.phase == Phase::Downloading {
+                            t.transition(Phase::Pausing)?;
+                        }
+                        if t.phase == Phase::Pausing {
+                            t.transition(Phase::Paused)?;
+                            t.status = "已暂停".into();
+                        }
+                    }
+                    Err(error) => {
+                        if matches!(t.phase, Phase::Downloading | Phase::Pausing) {
+                            t.transition(Phase::Failed)?;
+                            t.status = "下载失败".into();
+                            t.error = error.download_feedback();
+                        }
+                    }
                 }
+                Ok(())
+            })
+            .await;
+        if let Ok(task) = finish {
+            if task.phase == Phase::Completed && clean_staging(&task).await {
+                let _ = self.store.lock().await.clear_cleanup(&[id]).await;
             }
-            engine.controls.lock().await.remove(&id);
-            engine.stopped.notify_waiters();
-        });
+        } else {
+            eprintln!("Download final state could not be committed; checkpoints retained");
+        }
     }
+
     pub async fn pause(&self, id: &str) -> Result<()> {
         let _operation = self.operation().await?;
         let _command = self.commands.lock().await;
@@ -571,6 +601,7 @@ impl Engine {
         // is reset by download_stream, independently of other resources.
         self.change(id, |t| {
             t.transition(Phase::Queued)?;
+            t.queue_order = 0;
             t.status = if t.received > 0 {
                 "等待续传"
             } else {
@@ -580,10 +611,17 @@ impl Engine {
             Ok(())
         })
         .await?;
-        self.schedule(id.into()).await;
+        self.available.notify_one();
         Ok(())
     }
     pub async fn control_all(self: &Arc<Self>, action: TaskAction) -> Result<BatchResult> {
+        self.control(action, None).await
+    }
+    pub async fn control(
+        self: &Arc<Self>,
+        action: TaskAction,
+        ids: Option<&std::collections::HashSet<String>>,
+    ) -> Result<BatchResult> {
         if self.shutdown.is_cancelled() {
             return Err(Error::Cancelled);
         }
@@ -592,7 +630,7 @@ impl Engine {
             .read()
             .await
             .values()
-            .filter(|t| action.accepts(t.phase))
+            .filter(|t| action.accepts(t.phase) && ids.is_none_or(|set| set.contains(&t.id)))
             .map(|t| (t.id.clone(), t.plan.page.title.clone()))
             .collect::<Vec<_>>();
         let mut result = BatchResult::default();
@@ -629,14 +667,16 @@ impl Engine {
         while self.controls.lock().await.contains_key(id) {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
-        let task = self
-            .tasks
-            .read()
-            .await
-            .get(id)
-            .cloned()
-            .ok_or_else(|| Error::Invalid("任务不存在".into()))?;
-        if task.phase != Phase::Completed {
+        let mut task = self.task(id).await?;
+        if task.phase == Phase::Completed {
+            // History is evicted on completion. Remove only its record and reservations.
+            let store = self.store.lock().await;
+            task.transition(Phase::Deleted)?;
+            store.delete(&mut task).await?;
+            self.replace_task(&task).await;
+            self.diagnostics.record("deleted", None);
+            return Ok(());
+        } else {
             for publication in &task.publications {
                 if fs::try_exists(&publication.target).await? {
                     if !owned_link(&publication.staged, &publication.target).await?
@@ -859,7 +899,7 @@ impl Engine {
         let settings = self.settings.read().await.clone();
         let data = self
             .diagnostics
-            .report(&settings, self.tasks.read().await.values().map(|t| t.phase));
+            .report(&settings, self.store.lock().await.phase_counts().await?);
         tokio::task::spawn_blocking(move || crate::diagnostics::save(&folder, data))
             .await
             .map_err(|_| Error::Invalid("后台任务意外结束".into()))?
@@ -1448,6 +1488,18 @@ impl Media {
 }
 fn staging(task: &Task) -> PathBuf {
     task.plan.output_dir.join(".downkyi-staging").join(&task.id)
+}
+
+async fn clean_staging(task: &Task) -> bool {
+    let dir = staging(task);
+    if task.publications.is_empty() || !task.publications.iter().all(|p| p.staged.starts_with(&dir))
+    {
+        return true;
+    }
+    match fs::remove_dir_all(dir).await {
+        Ok(()) => true,
+        Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+    }
 }
 
 fn validate_durl(plan: &DownloadPlan, playback: &crate::bilibili::Playback) -> Result<()> {

@@ -17,18 +17,25 @@ test("offers sign-in for each personal feed and validates pasted public links", 
   await app.waitFor("无效的空间或收藏夹编号");
 });
 
-test("uses only selected, visible videos when opening the download form", async () => {
+test("keeps filtered selections and limits select-all to matching videos", async () => {
   const app = await open(fixture, { platform: "macos", locale: "zh-CN", width: 840, height: 600 });
   await app.press("稍后再看");
   await app.waitFor("初春的海岸线");
   await app.press("全选本页");
   await app.type("id:library-filter", "山间");
+  await app.waitFor("选择分集和画质（2）");
+  await app.press("全选可见");
+  await app.waitFor("选择分集和画质（1）");
+  expect(app.accessibility("role:checkbox[山间的小路]")?.checked).toBe("false");
+  await app.press("清空已选");
+  await app.press("全选可见");
   await app.press("选择分集和画质（1）");
   await app.waitFor("2. 第 2 部");
   expect(app.accessibility("role:checkbox[1. 第 1 部]")?.checked).toBe("false");
   await app.press("返回列表");
   await app.waitFor("山间的小路");
   await app.press("清除筛选");
+  await app.press("全选本页");
   await app.press("选择分集和画质（2）");
   await app.waitFor("全部已选内容");
   await app.waitUntil(() => app.enabled("加入 2 个下载任务"));
@@ -36,21 +43,31 @@ test("uses only selected, visible videos when opening the download form", async 
   await app.waitFor("已加入 2 个任务");
 });
 
-test("follows the history cursor in both directions and clears private content on logout", async () => {
+test("accumulates selections across pages, preserves them on return and clears them on logout", async () => {
   const app = await open(fixture, { platform: "macos", locale: "zh-CN", width: 840, height: 600, colorScheme: "dark", reducedMotion: true });
   await app.waitFor("初春的海岸线");
   await app.press("初春的海岸线");
   await app.press("下一页");
   await app.waitFor("新的一页");
   expect(app.enabled("下一页")).toBe(false);
-  expect(app.enabled("选择分集和画质（0）")).toBe(false);
+  expect(app.enabled("选择分集和画质（1）")).toBe(true);
+  await app.press("新的一页");
+  await app.press("选择分集和画质（2）");
+  await app.waitFor("1. 初春的海岸线 · 正片");
+  await app.waitFor("2. 新的一页 · 正片");
+  await app.press("返回列表");
   await app.press("上一页");
   await app.waitFor("第 1 页");
+  await app.waitFor("初春的海岸线");
+  expect(app.accessibility("role:checkbox[初春的海岸线]")?.checked).toBe("true");
+  await app.press("初春的海岸线");
+  expect(app.enabled("选择分集和画质（1）")).toBe(true);
   await app.press("Bilibili 账号");
   await app.press("退出登录");
   await app.press("role:tab[历史记录]");
   await app.waitFor("前往登录");
   expect(app.shows("初春的海岸线")).toBe(false);
+  expect(app.shows("选择分集和画质（1）")).toBe(false);
 });
 
 test("navigates favorites, deduplicates parts and keeps available videos after partial failure", async () => {

@@ -1,7 +1,10 @@
 //! NSH's typed adapter. Domain rules and persistence stay in the headless core.
 use downkyi_core::{engine::Engine, model, network::Route};
 use nsh_core::prelude::*;
-use std::{collections::BTreeMap, sync::Arc};
+use std::{
+    collections::{BTreeMap, HashSet},
+    sync::Arc,
+};
 
 mod updates;
 
@@ -87,6 +90,27 @@ pub struct PageView {
     /// Duration in seconds.
     pub duration: f64,
 }
+/// Content handle and optional stream constraints for an existing download.
+#[non_exhaustive]
+#[derive(Default, JsObject)]
+pub struct ExistingRequest {
+    /// From a live resolution.
+    pub page_id: String,
+    /// Zero when a quality has not been chosen yet.
+    pub quality: u32,
+    /// Zero when a codec has not been chosen yet.
+    pub codec: u32,
+}
+
+#[non_exhaustive]
+#[derive(Default, JsObject)]
+pub struct TaskPageView {
+    /// Only this page crosses the bridge.
+    pub tasks: Vec<TaskView>,
+    /// Number of matches before paging.
+    pub total: u32,
+}
+
 /// Parsed content and its pages.
 #[non_exhaustive]
 #[derive(Default, JsObject)]
@@ -155,6 +179,12 @@ pub struct TaskView {
     pub group: String,
     /// Human-readable title of the group.
     pub group_title: String,
+    /// Unfiltered group size across pages.
+    pub group_total: Option<u32>,
+    /// Completed in the full group.
+    pub group_completed: Option<u32>,
+    /// Global waiting order, starting at one.
+    pub queue_position: Option<u32>,
     /// Durable task phase.
     pub phase: String,
     /// Current operation.
@@ -219,6 +249,8 @@ pub struct SettingsView {
     pub auto_quality: bool,
     /// Check for a signed desktop update once after launch, when downloads are idle.
     pub check_updates_on_launch: bool,
+    /// Opt in to private, grouped completion notifications.
+    pub notify_completed: bool,
 }
 /// The account's non-sensitive display state.
 #[non_exhaustive]
@@ -278,7 +310,9 @@ pub struct LibraryPageView {
 pub struct SnapshotView {
     /// Identity of this task list, excluding transient progress.
     pub revision: u32,
-    /// Persisted tasks with current progress.
+    /// Successful completions since this process opened the queue.
+    pub completed: u32,
+    /// Unfinished tasks only. Completed rows are read through taskPage.
     pub tasks: Vec<TaskView>,
     /// Current settings.
     pub settings: SettingsView,
@@ -378,11 +412,10 @@ fn task_view(t: &model::Task) -> TaskView {
     TaskView {
         id: t.id.clone(),
         title: t.plan.stem.clone(),
-        group: if t.plan.page.kind == "video" && !t.plan.page.aid.is_empty() {
-            format!("av{} {}", t.plan.page.aid, t.plan.page.bvid)
-        } else {
-            format!("{}:{}", t.plan.page.kind, t.plan.page.content_name())
-        },
+        group: t.group_key(),
+        group_total: None,
+        group_completed: None,
+        queue_position: None,
         group_title: t.plan.page.content_name().to_string(),
         phase: t.phase.as_str().into(),
         status: t.status.clone(),
@@ -420,6 +453,7 @@ fn task_view(t: &model::Task) -> TaskView {
 fn projection(s: downkyi_core::engine::Snapshot<TaskView>) -> SnapshotView {
     SnapshotView {
         revision: s.revision,
+        completed: s.completed,
         tasks: s.tasks,
         settings: SettingsView {
             proxy_mode: s.settings.proxy.fields().0.into(),
@@ -438,6 +472,7 @@ fn projection(s: downkyi_core::engine::Snapshot<TaskView>) -> SnapshotView {
             embed_cover: s.settings.embed_cover,
             auto_quality: s.settings.auto_quality,
             check_updates_on_launch: s.settings.check_updates_on_launch,
+            notify_completed: s.settings.notify_completed,
         },
         session: SessionView {
             logged_in: s.session.logged_in,
@@ -483,6 +518,47 @@ impl Backend {
             .await
             .map(projection)
     }
+    /// Search all download records, with group counts independent of the current filter.
+    pub async fn task_page(
+        this: Instance<Self>,
+        query: String,
+        phase: String,
+        oldest: bool,
+        offset: u32,
+        limit: u32,
+    ) -> Result<TaskPageView, String> {
+        let engine = handle(&this)?;
+        work(async move {
+            let (rows, total) = engine
+                .task_page(&query, &phase, oldest, offset, limit.clamp(1, 200))
+                .await?;
+            let mut tasks: Vec<_> = rows.iter().map(task_view).collect();
+            let groups: Vec<_> = tasks
+                .iter()
+                .map(|t| t.group.clone())
+                .collect::<HashSet<_>>()
+                .into_iter()
+                .collect();
+            let counts = engine.group_counts(&groups).await?;
+            let order: BTreeMap<_, _> = engine
+                .waiting()
+                .await
+                .into_iter()
+                .enumerate()
+                .map(|(i, id)| (id, i as u32 + 1))
+                .collect();
+            for task in &mut tasks {
+                if let Some(&(total, done)) = counts.get(&task.group) {
+                    task.group_total = Some(total);
+                    task.group_completed = Some(done);
+                }
+                task.queue_position = order.get(&task.id).copied();
+            }
+            Ok(TaskPageView { tasks, total })
+        })
+        .await
+    }
+
     /// Returns null when task membership or durable state has changed.
     pub async fn progress(
         this: Instance<Self>,
@@ -625,6 +701,109 @@ impl Backend {
             .ok_or_else(|| "请重新解析内容".to_string())?;
         work(async move { engine.enqueue(page, selection.into(), quality, codec).await }).await
     }
+    /// Match a batch against local history, without exposing output paths.
+    pub async fn existing(
+        this: Instance<Self>,
+        requests: Vec<ExistingRequest>,
+        selection: Selection,
+    ) -> Result<Vec<String>, String> {
+        let engine = handle(&this)?;
+        let requests = this.with(|backend| {
+            requests
+                .into_iter()
+                .map(|request| {
+                    let page = backend
+                        .pages
+                        .get(&request.page_id)
+                        .ok_or_else(|| "请重新解析内容".to_string())?;
+                    Ok((page.cid.clone(), request.quality, request.codec))
+                })
+                .collect::<Result<Vec<_>, String>>()
+        })?;
+        work(async move { engine.existing(requests, selection.into()).await }).await
+    }
+
+    /// Force only bypasses existing completed files, never active downloads.
+    pub async fn enqueue_checked(
+        this: Instance<Self>,
+        page_id: String,
+        selection: Selection,
+        quality: u32,
+        codec: u32,
+        force: bool,
+    ) -> Result<String, String> {
+        let engine = handle(&this)?;
+        let page = this
+            .with(|s| s.pages.get(&page_id).cloned())
+            .ok_or_else(|| "请重新解析内容".to_string())?;
+        work(async move {
+            engine
+                .enqueue_checked(page, selection.into(), quality, codec, force)
+                .await
+        })
+        .await
+    }
+
+    /// Freeze group membership before presenting a destructive confirmation.
+    pub async fn group_members(this: Instance<Self>, group: String) -> Result<Vec<String>, String> {
+        let engine = handle(&this)?;
+        work(async move { engine.group_ids(&group).await }).await
+    }
+
+    /// Apply a command to a frozen selection or to all members of a single source.
+    pub async fn control_tasks(
+        this: Instance<Self>,
+        command: String,
+        ids: Vec<String>,
+        group: String,
+    ) -> Result<BatchResultView, String> {
+        use downkyi_core::engine::{BatchResult, TaskAction};
+        let engine = handle(&this)?;
+        work(async move {
+            let targets: HashSet<_> = if group.is_empty() {
+                ids
+            } else {
+                engine.group_ids(&group).await?
+            }
+            .into_iter()
+            .collect();
+            let result = match command.as_str() {
+                "first" => engine.move_first(&targets).await?,
+                "remove" => {
+                    let mut result = BatchResult::default();
+                    for id in targets {
+                        match engine.remove(&id).await {
+                            Ok(()) => result.changed += 1,
+                            Err(downkyi_core::Error::Cancelled) => {
+                                return Err(downkyi_core::Error::Cancelled);
+                            }
+                            Err(e) => result.errors.push(e.to_string()),
+                        }
+                    }
+                    result
+                }
+                cmd => {
+                    let action = match cmd {
+                        "pause" => TaskAction::Pause,
+                        "start" => TaskAction::Start,
+                        "retry" => TaskAction::Retry,
+                        _ => {
+                            return Err(downkyi_core::Error::Invalid(
+                                "当前任务状态不允许此操作".into(),
+                            ));
+                        }
+                    };
+                    engine.control(action, Some(&targets)).await?
+                }
+            };
+            Ok(BatchResultView {
+                changed: result.changed,
+                errors: result.errors,
+            })
+        })
+        .await
+    }
+
     /// Requests pause and waits for the durable command to commit.
     pub async fn pause(this: Instance<Self>, id: String) -> Result<(), String> {
         let e = handle(&this)?;
@@ -672,6 +851,7 @@ impl Backend {
                 embed_cover: settings.embed_cover,
                 auto_quality: settings.auto_quality,
                 check_updates_on_launch: settings.check_updates_on_launch,
+                notify_completed: settings.notify_completed,
             })
             .await
         })

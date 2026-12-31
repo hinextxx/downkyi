@@ -1,6 +1,38 @@
-use crate::{Error, Result, model::Task};
+use crate::{
+    Error, Result,
+    model::{Phase, Task},
+};
 use serde::{Serialize, de::DeserializeOwned};
-use std::path::Path;
+use std::{
+    collections::{BTreeMap, HashMap},
+    path::Path,
+};
+
+// Fold once, including non-ASCII characters. instr() treats % and _ literally.
+fn search_text(t: &Task) -> String {
+    format!(
+        "{}\n{}\n{}\n{}\n{}\nav{}",
+        t.plan.stem,
+        t.group_key(),
+        t.plan.page.content_name(),
+        t.plan.page.title,
+        t.plan.page.bvid,
+        t.plan.page.aid
+    )
+    .to_lowercase()
+}
+
+fn decode(payload: &str) -> Result<Task> {
+    let task: Task = serde_json::from_str(payload)?;
+    if uuid::Uuid::parse_str(&task.id).is_err() {
+        return Err(Error::Invalid("任务标识无效".into()));
+    }
+    Ok(task)
+}
+
+fn placeholders(n: usize) -> String {
+    vec!["?"; n].join(",")
+}
 
 /// One application writer owns this connection; all durable changes are serialized.
 pub struct Store {
@@ -32,7 +64,7 @@ impl Store {
             None => 0,
         };
         drop(versions);
-        if version > 1 {
+        if version > 2 {
             return Err(Error::Invalid(
                 "数据库来自较新版本，请使用新版应用打开".into(),
             ));
@@ -57,25 +89,270 @@ impl Store {
                 }
             }
         }
+        if version < 2 {
+            connection.execute("BEGIN IMMEDIATE", ()).await?;
+            if let Err(error) = Self::migrate_history(&connection).await {
+                connection.execute("ROLLBACK", ()).await?;
+                return Err(error);
+            }
+            connection.execute("COMMIT", ()).await?;
+        }
         Ok(Self {
             _database: database,
             connection,
         })
     }
 
-    pub async fn list(&self) -> Result<Vec<Task>> {
+    async fn migrate_history(db: &turso::Connection) -> Result<()> {
+        for sql in [
+            "ALTER TABLE tasks ADD COLUMN cid TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE tasks ADD COLUMN group_key TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE tasks ADD COLUMN search_text TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE tasks ADD COLUMN cleanup INTEGER NOT NULL DEFAULT 0",
+        ] {
+            db.execute(sql, ()).await?;
+        }
+        // Keyset batches keep the one-time migration bounded even for large libraries.
+        let mut cursor = String::new();
+        let mut read = db
+            .prepare(
+                "SELECT id,payload FROM tasks WHERE id>? AND phase!='deleted' ORDER BY id LIMIT 64",
+            )
+            .await?;
+        let mut write = db
+            .prepare(
+                "UPDATE tasks SET cid=?,group_key=?,search_text=?,identity=?,cleanup=? WHERE id=?",
+            )
+            .await?;
+        loop {
+            let mut rows = read.query((cursor.as_str(),)).await?;
+            let mut batch = Vec::new();
+            while let Some(row) = rows.next().await? {
+                let task = decode(&row.get::<String>(1)?)?;
+                if task.id != row.get::<String>(0)? {
+                    return Err(Error::Invalid("任务标识无效".into()));
+                }
+                batch.push(task);
+            }
+            drop(rows);
+            if batch.is_empty() {
+                break;
+            }
+            for task in batch {
+                write
+                    .execute((
+                        task.plan.page.cid.as_str(),
+                        task.group_key(),
+                        search_text(&task),
+                        task.plan.identity(),
+                        i64::from(task.phase == Phase::Completed && !task.publications.is_empty()),
+                        task.id.as_str(),
+                    ))
+                    .await?;
+                cursor = task.id;
+            }
+        }
+        drop(read);
+        drop(write);
+        for sql in [
+            "CREATE INDEX tasks_cid ON tasks(cid, phase)",
+            "CREATE INDEX tasks_group ON tasks(group_key, phase)",
+            "CREATE INDEX tasks_phase ON tasks(phase,created_at,id)",
+            "CREATE INDEX tasks_order ON tasks(created_at,id,phase)",
+            "CREATE INDEX tasks_cleanup ON tasks(cleanup,id)",
+            "CREATE INDEX claims_owner ON output_claims(task_id)",
+            "INSERT INTO schema_version(version) VALUES (2)",
+        ] {
+            db.execute(sql, ()).await?;
+        }
+        Ok(())
+    }
+
+    pub async fn live(&self) -> Result<Vec<Task>> {
         let mut rows = self
             .connection
             .query(
-                "SELECT payload FROM tasks WHERE phase != 'deleted' ORDER BY created_at DESC",
+                "SELECT payload FROM tasks WHERE phase IN ('queued','downloading','pausing','paused','failed','canceled')",
                 (),
             )
             .await?;
         let mut tasks = Vec::new();
         while let Some(row) = rows.next().await? {
-            tasks.push(serde_json::from_str(&row.get::<String>(0)?)?);
+            tasks.push(decode(&row.get::<String>(0)?)?);
         }
         Ok(tasks)
+    }
+
+    pub async fn task(&self, id: &str) -> Result<Task> {
+        let mut rows = self
+            .connection
+            .query(
+                "SELECT payload FROM tasks WHERE id=? AND phase!='deleted'",
+                (id,),
+            )
+            .await?;
+        let row = rows
+            .next()
+            .await?
+            .ok_or_else(|| Error::Invalid("任务不存在".into()))?;
+        let task = decode(&row.get::<String>(0)?)?;
+        if task.id != id {
+            return Err(Error::Invalid("任务标识无效".into()));
+        }
+        Ok(task)
+    }
+
+    pub async fn task_page(
+        &self,
+        query: &str,
+        phase: &str,
+        oldest: bool,
+        offset: u32,
+        limit: u32,
+    ) -> Result<(Vec<Task>, u32)> {
+        let mut cond = "phase!='deleted'".to_owned();
+        let mut args = Vec::new();
+        if !matches!(phase, "" | "all") {
+            cond.push_str(" AND phase=?");
+            args.push(phase.to_owned());
+        }
+        if !query.trim().is_empty() {
+            cond.push_str(" AND instr(search_text,?)>0");
+            args.push(query.trim().to_lowercase());
+        }
+        let mut count = self
+            .connection
+            .query(
+                format!("SELECT count(*) FROM tasks WHERE {cond}"),
+                args.clone(),
+            )
+            .await?;
+        let total = count
+            .next()
+            .await?
+            .map(|r| r.get::<i64>(0))
+            .transpose()?
+            .unwrap_or(0);
+        drop(count);
+        let dir = if oldest { "ASC" } else { "DESC" };
+        let limit = limit.clamp(1, 200);
+        let statement = format!(
+            "SELECT payload FROM tasks WHERE {cond} \
+             ORDER BY created_at {dir},id {dir} LIMIT {limit} OFFSET {offset}"
+        );
+        let mut rows = self.connection.query(statement, args).await?;
+        let mut tasks = Vec::new();
+        while let Some(row) = rows.next().await? {
+            tasks.push(decode(&row.get::<String>(0)?)?);
+        }
+        Ok((tasks, total as u32))
+    }
+
+    pub async fn group_ids(&self, group: &str) -> Result<Vec<String>> {
+        let mut rows = self.connection
+            .query(
+                "SELECT id FROM tasks WHERE group_key=? AND phase!='deleted' ORDER BY created_at,id",
+                (group,),
+            )
+            .await?;
+        let mut ids = Vec::new();
+        while let Some(row) = rows.next().await? {
+            ids.push(row.get::<String>(0)?);
+        }
+        Ok(ids)
+    }
+
+    pub async fn group_counts(&self, groups: &[String]) -> Result<HashMap<String, (u32, u32)>> {
+        let mut counts = HashMap::new();
+        for chunk in groups.chunks(200) {
+            let statement = format!(
+                "SELECT group_key,count(*),sum(CASE WHEN phase='completed' THEN 1 ELSE 0 END) \
+                 FROM tasks WHERE group_key IN ({}) AND phase!='deleted' GROUP BY group_key",
+                placeholders(chunk.len())
+            );
+            let mut rows = self.connection.query(statement, chunk.to_vec()).await?;
+            while let Some(row) = rows.next().await? {
+                counts.insert(
+                    row.get::<String>(0)?,
+                    (row.get::<i64>(1)? as u32, row.get::<i64>(2)? as u32),
+                );
+            }
+        }
+        Ok(counts)
+    }
+
+    pub async fn existing_tasks(&self, cids: &[String]) -> Result<Vec<Task>> {
+        let mut tasks = Vec::new();
+        let mut keys = cids.to_vec();
+        keys.sort_unstable();
+        keys.dedup();
+        for chunk in keys.chunks(200) {
+            let mut rows = self
+                .connection
+                .query(
+                    format!(
+                        "SELECT payload FROM tasks WHERE cid IN ({}) AND phase!='deleted'",
+                        placeholders(chunk.len())
+                    ),
+                    chunk.to_vec(),
+                )
+                .await?;
+            while let Some(row) = rows.next().await? {
+                tasks.push(decode(&row.get::<String>(0)?)?);
+            }
+        }
+        Ok(tasks)
+    }
+
+    pub async fn phase_counts(&self) -> Result<BTreeMap<String, u32>> {
+        let mut rows = self
+            .connection
+            .query(
+                "SELECT phase,count(*) FROM tasks WHERE phase!='deleted' GROUP BY phase",
+                (),
+            )
+            .await?;
+        let mut counts = BTreeMap::new();
+        while let Some(row) = rows.next().await? {
+            counts.insert(row.get::<String>(0)?, row.get::<i64>(1)? as u32);
+        }
+        Ok(counts)
+    }
+
+    pub async fn cleanup_batch(&self, after: &str) -> Result<Vec<Task>> {
+        let mut rows = self
+            .connection
+            .query(
+                "SELECT payload,id FROM tasks WHERE cleanup=1 AND phase='completed' \
+                 AND id>? ORDER BY id LIMIT 32",
+                (after,),
+            )
+            .await?;
+        let mut tasks = Vec::new();
+        while let Some(row) = rows.next().await? {
+            let task = decode(&row.get::<String>(0)?)?;
+            if task.id != row.get::<String>(1)? || task.phase != Phase::Completed {
+                return Err(Error::Invalid("任务标识无效".into()));
+            }
+            tasks.push(task);
+        }
+        Ok(tasks)
+    }
+
+    pub async fn clear_cleanup(&self, ids: &[&str]) -> Result<()> {
+        if ids.is_empty() {
+            return Ok(());
+        }
+        self.connection
+            .execute(
+                format!(
+                    "UPDATE tasks SET cleanup=0 WHERE cleanup=1 AND id IN ({})",
+                    placeholders(ids.len())
+                ),
+                ids.to_vec(),
+            )
+            .await?;
+        Ok(())
     }
 
     /// Admission and path reservations commit atomically before a task can run.
@@ -149,8 +426,9 @@ impl Store {
                 )
                 .await?;
         }
-        self.connection.execute("INSERT INTO tasks(id,identity,phase,version,created_at,payload) VALUES (?,?,?,?,?,?)",
-            (task.id.clone(), task.plan.identity(), task.phase.as_str(), task.version as i64, task.created_at as i64, serde_json::to_string(task)?)).await?;
+        self.connection.execute("INSERT INTO tasks(id,identity,phase,version,created_at,payload,cid,group_key,search_text) VALUES (?,?,?,?,?,?,?,?,?)",
+            (task.id.clone(), task.plan.identity(), task.phase.as_str(), task.version as i64, task.created_at as i64, serde_json::to_string(task)?,
+            task.plan.page.cid.as_str(),task.group_key(),search_text(task))).await?;
         Ok(())
     }
 
@@ -164,11 +442,12 @@ impl Store {
         let changed = self
             .connection
             .execute(
-                "UPDATE tasks SET phase=?,version=?,payload=? WHERE id=? AND version=?",
+                "UPDATE tasks SET phase=?,version=?,payload=?,cleanup=? WHERE id=? AND version=?",
                 (
                     committed.phase.as_str(),
                     committed.version as i64,
                     serde_json::to_string(&committed)?,
+                    i64::from(committed.phase == Phase::Completed),
                     committed.id.as_str(),
                     previous as i64,
                 ),

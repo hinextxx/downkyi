@@ -32,8 +32,10 @@
 | --- | --- |
 | **Native desktop UI** | [NSH](https://github.com/longbridge/nsh) uses native controls and refreshes progress as needed to keep the interface responsive during batch downloads. |
 | **Personal library** | Sign in to browse Favorites, Watch later, History and Following. You can also paste a link to a creator’s profile or a favorites folder. |
-| **Batch selection** | Choose a quality and codec for an entire series or adjust individual episodes. Supports videos, series and courses, with AVC, HEVC and AV1 options. |
-| **Transfer controls** | Resume interrupted transfers, set global and per-download speed limits, and pause, resume or retry downloads individually or in batches. Connection counts adjust automatically. Only active rows need progress updates. |
+| **Batch selection** | Paste multiple links or IDs, one per line, or select videos across library pages. Choose a quality and codec (AVC, HEVC or AV1) for an entire series or adjust individual episodes. |
+| **Select gaps** | Compare download records with local files to find new episodes and missing files. Skip existing tasks or download another copy while keeping the original. |
+| **Transfer controls** | Resume interrupted transfers, set global and per-download speed limits, and pause, start, retry or remove a group or selection. Move waiting items to the front of the queue. |
+| **Download history** | Search all downloads while loading one page at a time. Enable completion notifications in **Settings → General** to get one alert when several downloads finish together. |
 | **Media and extras** | Save DASH or DURL media, audio-only files, SRT subtitles and danmaku in XML or ASS. Embed cover art in MP4 files and play interactive stories offline. |
 | **Organized files** | Group episodes by title or customize folders and filenames. DownKyi pads episode numbers and adds a suffix to duplicate names. Save NFO metadata with the media or on its own. |
 | **Local toolbox** | Inspect media, extract audio, split or merge tracks, switch between MP4 and MKV containers and convert BV and AV IDs offline. |
@@ -139,12 +141,12 @@ Choose one file from the [latest release](https://github.com/hinextxx/downkyi/re
 ## Quick start
 
 1. Open **New download**, paste a video, series or course link, or enter a BV or av ID. Select **Get details**. For a link on the clipboard, select **Paste and resolve**.
-2. Pick the episodes and files you want. Choose a quality and codec under **All episodes**, then adjust individual episodes if needed.
+2. Pick the episodes and files you want, or use **Select gaps** to include new episodes and missing files. Choose a quality and codec under **All episodes**, then adjust individual episodes if needed.
 3. Select **Add to downloads**. In **Downloads**, press `⌘F` on macOS or `Ctrl+F` on Windows and Linux to search. Select **Reveal** to locate a finished file in your file manager.
 
 Saved proxy settings apply to Bilibili sign-in, link resolution and new downloads. Include a port, as in `http://127.0.0.1:7890`. Proxy authentication is unsupported. Pause and resume active downloads to switch. NSH manages app updates separately.
 
-**Download from your library.** Sign in under **Bilibili account**, open a list, select videos and click **Choose parts & quality**. Filtering and selection apply to the current page. Changing pages clears your selection. If you select one History item, DownKyi preselects the part or episode you watched.
+**Download from your library.** Sign in under **Bilibili account**, open a list, select videos and click **Choose parts & quality**. Filters and Select all apply to the current page. Your selection carries over between pages until you change the source or account. If you select one History item, DownKyi preselects the part or episode you watched.
 
 ### Organize files and process media
 

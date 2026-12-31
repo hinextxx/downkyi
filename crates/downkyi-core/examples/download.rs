@@ -57,13 +57,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         let mut previous = String::new();
         let mut exercised = false;
         loop {
-            let task = engine
-                .snapshot()
-                .await
-                .tasks
-                .into_iter()
-                .find(|t| t.id == id)
-                .ok_or("Missing task")?;
+            let task = engine.task(&id).await?;
             if task.status != previous {
                 println!("{}", task.status);
                 previous = task.status.clone();
@@ -78,13 +72,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     return Err("Pause command was not applied".into());
                 }
                 loop {
-                    let snapshot = engine.snapshot().await;
-                    let phase = snapshot
-                        .tasks
-                        .iter()
-                        .find(|task| task.id == id)
-                        .ok_or("Missing task")?
-                        .phase;
+                    let phase = engine.task(&id).await?.phase;
                     if phase == Phase::Paused {
                         break;
                     }
@@ -132,13 +120,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let id = result??;
     drop(engine);
     let restored = Engine::open(&root.join("data")).await?;
-    let task = restored
-        .snapshot()
-        .await
-        .tasks
-        .into_iter()
-        .find(|t| t.id == id)
-        .ok_or("Task not persisted")?;
+    let task = restored.task(&id).await?;
     if task.phase != Phase::Completed {
         return Err("Completed task did not survive database reopen".into());
     }

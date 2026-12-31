@@ -22,8 +22,19 @@ function commonValue(plans: EpisodePlan[], field: "quality" | "codec") {
   return plans.length && plans.every((plan) => plan[field] === plans[0][field]) ? plans[0][field] : null;
 }
 
+function existingLabel(state?: string) {
+  switch (state) {
+    case "completed": return t("selection.completed");
+    case "active": return t("selection.active");
+    case "paused": return t("selection.paused");
+    case "failed": return t("selection.failed");
+    case "missing": return t("selection.missing");
+    default: return "";
+  }
+}
+
 /** Confirms whole-series defaults and optional per-episode overrides. */
-export function EpisodeSettings(props: { plans: EpisodePlan[]; totalEpisodes: number; batch?: boolean; video: boolean; disabled?: boolean; onChange: (plans: EpisodePlan[]) => void; selected?: Set<string>; onToggle?: (id: string, checked: boolean) => void; onRetry?: (id: string) => void }) {
+export function EpisodeSettings(props: { plans: EpisodePlan[]; totalEpisodes: number; batch?: boolean; video: boolean; disabled?: boolean; onChange: (plans: EpisodePlan[]) => void; selected?: Set<string>; states?: ReadonlyMap<string, string>; onToggle?: (id: string, checked: boolean) => void; onRetry?: (id: string) => void }) {
   const enter = createMotion({ enter: panelEnter });
   const isSelected = (id: string) => !props.selected || props.selected.has(id);
   const selected = computed(() => props.plans.filter((p) => isSelected(p.id)));
@@ -89,6 +100,9 @@ export function EpisodeSettings(props: { plans: EpisodePlan[]; totalEpisodes: nu
         <View class="flex-1 min-w-0 gap-1">
           <If when={props.onToggle} else={<Text class="text-foreground text-sm">{plan().title}</Text>}>
             <Check label={plan().title} checked={isSelected(plan().id)} disabled={props.disabled} lines={2} onChange={(checked) => props.onToggle?.(plan().id, checked)} />
+          </If>
+          <If when={existingLabel(props.states?.get(plan().id))}>
+            <Text class="pl-6 text-muted-foreground text-xs">{existingLabel(props.states?.get(plan().id))}</Text>
           </If>
           <If when={isSelected(plan().id) && plan().error}>
             <Text class="text-destructive text-xs">{coreText(plan().error ?? "")}</Text>

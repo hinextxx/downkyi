@@ -18,11 +18,11 @@ export function Action(props: { label: string; onPress: () => void; disabled?: b
   </Button>;
 }
 
-export function Field(props: { inputRef?: (ref: InputRef) => void; label: string; value: string; onChange: (value: string) => void; placeholder?: string; masked?: boolean; multiline?: boolean; onSubmit?: () => void; testID?: string; disabled?: boolean }) {
+export function Field(props: { inputRef?: (ref: InputRef) => void; label: string; value: string; onChange: (value: string) => void; placeholder?: string; masked?: boolean; multiline?: boolean; grow?: number; submitBehavior?: "submit" | "blurAndSubmit" | "newline"; onSubmit?: () => void; testID?: string; disabled?: boolean }) {
   return <View class="gap-2">
     <Text class="text-foreground text-sm">{props.label}</Text>
     <Input ref={props.inputRef} value={props.value} accessibilityLabel={props.label} testID={props.testID} disabled={props.disabled}
-      placeholder={props.placeholder} masked={props.masked} multiline={props.multiline}
+      placeholder={props.placeholder} masked={props.masked} multiline={props.multiline} grow={props.grow} submitBehavior={props.submitBehavior}
       onValueChange={(value) => props.onChange(value)} onSubmit={props.onSubmit} />
   </View>;
 }

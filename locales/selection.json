@@ -1,0 +1,18 @@
+{
+  "_version": 2,
+  "selection.clear": {"zh":"清空已选","en":"Clear selection","ja":"選択を解除","zh-Hant":"清除已選"},
+  "selection.paste": {"zh":"粘贴链接或 BV / av 号，多个地址请分行","en":"Paste links or BV/av IDs, one per line","ja":"URL または BV・av 番号を 1 行に 1 件ずつ貼り付け","zh-Hant":"貼上連結或 BV / av 號，多個網址請分行"},
+  "selection.inputNumber": {"zh":"第 %{number} 项","en":"Item %{number}","ja":"%{number} 件目","zh-Hant":"第 %{number} 項"},
+  "selection.parts": {"zh":"批量下载 · 共 %{count} 项","en":"Batch download (%{count})","ja":"一括ダウンロード（%{count} 件）","zh-Hant":"批次下載 · 共 %{count} 項"},
+  "selection.checking": {"zh":"正在核对下载记录…","en":"Checking downloads…","ja":"ダウンロード履歴を確認中…","zh-Hant":"正在核對下載紀錄…"},
+  "selection.completed": {"zh":"已下载","en":"Downloaded","ja":"ダウンロード済み","zh-Hant":"已下載"},
+  "selection.missing": {"zh":"本地文件丢失","en":"File missing","ja":"ファイルが見つかりません","zh-Hant":"本機檔案遺失"},
+  "selection.active": {"zh":"已在下载队列","en":"Already in queue","ja":"キューに追加済み","zh-Hant":"已在下載佇列"},
+  "selection.paused": {"zh":"已有暂停任务","en":"Download paused","ja":"一時停止中のタスクあり","zh-Hant":"已有暫停任務"},
+  "selection.failed": {"zh":"已有失败任务","en":"Previous download failed","ja":"失敗したタスクあり","zh-Hant":"已有失敗任務"},
+  "selection.gaps": {"zh":"一键补集","en":"Select gaps","ja":"未取得分を選択","zh-Hant":"一鍵補集"},
+  "selection.new": {"zh":"仅选未下载","en":"New only","ja":"新規のみ","zh-Hant":"僅選未下載"},
+  "selection.lost": {"zh":"仅选丢失","en":"Missing files only","ja":"紛失分のみ","zh-Hant":"僅選遺失"},
+  "selection.force": {"zh":"重新下载已完成的 %{count} 项，保留原文件","en":"Download %{count} again and keep originals","ja":"元のファイルを残して %{count} 件を再ダウンロード","zh-Hant":"重新下載已完成的 %{count} 項，保留原檔"},
+  "selection.conflict": {"zh":"已选内容中有重复任务，请取消勾选、更换下载选项或在下载任务中继续。","en":"Some items are already in Downloads. Deselect them, change options or resume them there.","ja":"既存のタスクが含まれています。選択を外すか、条件を変えるか、一覧で再開してください。","zh-Hant":"已選內容中有重複任務，請取消勾選、變更下載選項或在下載任務中繼續。"}
+}
