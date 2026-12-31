@@ -99,13 +99,13 @@ jobs:
 
       - name: Install pinned NSH and verify previous update archives
         env:
-          NSH_VERSION: 0.11.1
+          NSH_VERSION: 0.12.0
         run: |
           grep -Fx "nsh-core = \"=$NSH_VERSION\"" Cargo.toml
           arch=$(uname -m)
           case "$arch" in
-            arm64) NSH_SHA256=d9256eac09a4ace10a65efadf1b0251a7bd8da655676c7fa828d42bcad7ecbbd ;;
-            x86_64) NSH_SHA256=e55aea7dc651340f83a15d0a3e35955ccd40bd8e31e25bb5a3bed71bae8aa607 ;;
+            arm64) NSH_SHA256=630bf19f5a5c056029a3d6d87053ba3432773b0d5abc936663c8932dd75ed5b2 ;;
+            x86_64) NSH_SHA256=c916ac8ee3759f7e00db51b7b743e4acc367d6373632f37e61d9b019d578a10f ;;
             *) exit 1 ;;
           esac
           curl -fsSL --retry 3 --max-time 300 \

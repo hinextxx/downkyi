@@ -3,10 +3,16 @@ use downkyi_core::{engine::Engine, model};
 use nsh_core::prelude::*;
 use std::{collections::BTreeMap, sync::Arc};
 
+mod updates;
+
 /// The application's typed native services.
 #[native_module("downkyi/native")]
 fn native(registry: &mut Registry) {
-    registry.class::<Backend>().module::<Desktop>();
+    registry
+        .class::<Backend>()
+        .module::<Desktop>()
+        .module::<updates::UpdatePromptUi>()
+        .setup(updates::setup);
 }
 
 /// User-selected output content.

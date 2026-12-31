@@ -10,7 +10,8 @@ import { ToolboxPage } from "./ui/toolbox";
 import { SettingsPage } from "./ui/settings";
 import { AccountPage } from "./ui/account";
 import { flushPreferences, restorePreferences } from "./ui/preferences";
-import { downloadsBusy, requestUpdate, watchUpdates } from "./ui/updates";
+import { downloadsBusy, installedVersion, requestUpdate, updateOffer, watchUpdates } from "./ui/updates";
+import { UpdateDialog } from "./ui/update-dialog";
 
 function App() {
   const workspace = createWorkspace(backend, () => snapshot()?.session, refresh);
@@ -37,7 +38,7 @@ function App() {
   let stopping: Promise<void> | undefined;
   function shutdown() {
     quitting = true;
-    // Also start checkpointing on a restart initiated by the NSH update window.
+    // Also start checkpointing on a restart initiated by the NSH updater.
     return stopping ??= flushPreferences().then(async () => {
       if (ready()) await backend.shutdown();
     });
@@ -56,7 +57,7 @@ function App() {
       .catch((cause) => { if (!disposed) error.set(String(cause)); }).finally(() => { refreshing = false; });
   }, 500);
   cleanup(() => { disposed = true; clearInterval(timer); });
-  keymap.bind("mod+n", newDownload);
+  keymap.bind("mod+n", () => { if (!updateOffer()) newDownload(); });
   if (isAvailable) {
     watchUpdates();
     cleanup(Application.on("quitRequest", () => { void quit(); }));
@@ -66,11 +67,11 @@ function App() {
     window.on("closePress", () => { void quit(); });
     effect(() => Menu.setApplicationMenu([
       { label: "DownKyi", submenu: [
-        { label: t("update.check"), onSelect: () => { void requestUpdate(); } },
-        { label: t("menu.settings"), shortcut: "mod+,", onSelect: () => page.set("settings") },
+        { label: t("update.check"), disabled: !!updateOffer(), onSelect: () => { void requestUpdate(); } },
+        { label: t("menu.settings"), shortcut: "mod+,", disabled: !!updateOffer(), onSelect: () => page.set("settings") },
         { type: "separator" }, { label: t("menu.quit"), shortcut: "mod+q", onSelect: () => { void quit(); } },
       ] },
-      { label: t("menu.file"), submenu: [{ label: t("menu.new"), shortcut: "mod+n", onSelect: newDownload }] },
+      { label: t("menu.file"), submenu: [{ label: t("menu.new"), shortcut: "mod+n", disabled: !!updateOffer(), onSelect: newDownload }] },
       { label: t("menu.edit"), submenu: [{ role: "undo", label: t("menu.undo") }, { role: "redo", label: t("menu.redo") }, { type: "separator" }, { role: "cut", label: t("menu.cut") }, { role: "copy", label: t("menu.copy") }, { role: "paste", label: t("menu.paste") }, { role: "selectAll", label: t("menu.selectAll") }] },
     ]));
   }
@@ -86,6 +87,9 @@ function App() {
         <If when={workspace.inAccount()}><AccountPage /></If>
       </If>
     </View>
+    <If when={updateOffer()}>{(offer) =>
+      <UpdateDialog offer={offer()} current={installedVersion!} onClose={() => updateOffer.set(null)} />
+    }</If>
   </View>;
 }
 mount(App);

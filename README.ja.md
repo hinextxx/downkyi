@@ -115,7 +115,7 @@ macOS 上で動作する画面です。作品名やアカウント、進捗は�
   <a href="docs/images/ja/player-dark.png"><img src="docs/images/ja/player-dark.png" width="84%" alt="インタラクティブ動画 · ブラウザでオフライン再生して分岐を選択"></a>
 </p>
 
-<sub>更新画面は v0.6.0 から v0.6.1 へのアップデート時のものです。オフライン再生にはオリジナルのサンプル動画を使用しています。</sub>
+<sub>更新画面は v0.7.1 で導入したダイアログのプレビューです。インストール後、次の更新が見つかるとウィンドウの中央に表示されます。オフライン再生にはオリジナルのサンプル動画を使用しています。</sub>
 
 </details>
 
@@ -202,7 +202,7 @@ OS の資格情報ストアが利用できないと、ログインはアプリ�
 
 ## ソースから実行する
 
-macOS では Xcode Command Line Tools、Rust 2024 エディションに対応した安定版ツールチェーン、[NSH 0.11.1](https://github.com/longbridge/nsh/releases/tag/v0.11.1) を用意してください。
+macOS では Xcode Command Line Tools、Rust 2024 エディションに対応した安定版ツールチェーン、[NSH 0.12.0](https://github.com/longbridge/nsh/releases/tag/v0.12.0) を用意してください。
 
 ```sh
 git clone \

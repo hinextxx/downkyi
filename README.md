@@ -115,7 +115,7 @@
   <a href="docs/images/zh/player-dark.png"><img src="docs/images/zh/player-dark.png" width="84%" alt="互动视频 · 在浏览器里离线选择剧情"></a>
 </p>
 
-<sub>更新窗口展示从 v0.6.0 升级到 v0.6.1 的实际提示。离线播放页使用原创示例短片。</sub>
+<sub>更新弹窗为 v0.7.1 的界面预览。安装新版后，下次发现更新时即可看到居中布局。离线播放页使用原创示例短片。</sub>
 
 </details>
 
@@ -202,7 +202,7 @@
 
 ## 从源码运行
 
-以 macOS 为例，先安装 Xcode Command Line Tools、支持 Rust 2024 edition 的稳定工具链和 [NSH 0.11.1](https://github.com/longbridge/nsh/releases/tag/v0.11.1)。
+以 macOS 为例，先安装 Xcode Command Line Tools、支持 Rust 2024 edition 的稳定工具链和 [NSH 0.12.0](https://github.com/longbridge/nsh/releases/tag/v0.12.0)。
 
 ```sh
 git clone \

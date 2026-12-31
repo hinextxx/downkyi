@@ -11,11 +11,11 @@ import tarfile
 dev = Path(__file__).resolve().with_name("dev")
 root = Path(subprocess.check_output([dev, "root"], text=True).rstrip("\n"))
 archive = Path(sys.argv[1]) if len(sys.argv) > 1 else root / "tmp/typescript.tgz"
-expected = "gowzar9MwS/aRWp6f3a4KUqzRjAZjOsmGNCM6LcTgXum+dBfgsBVMN+AgvOCCbguXyick6LJhpBszxMebJ8syA=="
+expected = "ROVgh8dtipoZEPF/9iT0KXjmSYYqEvJkE0lZ04hCOXuJM7aaZk/cqorkjTTxTg5flNNmgTkinIMKLso7xsqQAA=="
 actual = base64.b64encode(hashlib.sha512(archive.read_bytes()).digest()).decode()
 if actual != expected:
     raise SystemExit("TypeScript archive failed NSH's SHA-512 integrity check")
-target = root / "cache/nsh/typescript-7.0.2-darwin-arm64"
+target = root / "cache/nsh/typescript-7.1.2-darwin-arm64"
 staging = target.with_suffix(f".install-{os.getpid()}")
 staging.mkdir(parents=True, exist_ok=False)
 try:
@@ -29,7 +29,7 @@ try:
         raise SystemExit("Compiler executable missing")
     if not target.exists():
         staging.rename(target)
-    print("Verified and installed TypeScript 7.0.2 in", target)
+    print("Verified and installed TypeScript 7.1.2 in", target)
 finally:
     if staging.exists():
         shutil.rmtree(staging)

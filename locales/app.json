@@ -57,5 +57,18 @@
   "update.packaged": {"zh":"请在打包后的 DownKyi 中检查更新。","en":"Open the packaged DownKyi app to check for updates.","ja":"パッケージ版の DownKyi でアップデートを確認してください。"},
   "update.ask": {"zh":"下载完成后检查更新？","en":"Check for updates after downloads finish?","ja":"ダウンロードの完了後にアップデートを確認しますか？"},
   "update.idle": {"zh":"等下载和媒体处理结束或暂停后，再检查新版本。","en":"DownKyi will check after downloads and media operations finish or pause.","ja":"ダウンロードとメディア処理が完了または一時停止してから、新しいバージョンを確認します。"},
-  "update.defer": {"zh":"稍后检查","en":"Check later","ja":"後で確認"}
+  "update.defer": {"zh":"稍后检查","en":"Check later","ja":"後で確認"},
+  "update.available": {"zh":"发现新版本 DownKyi %{version}","en":"DownKyi %{version} is available","ja":"DownKyi %{version} が利用可能です"},
+  "update.current": {"zh":"当前版本 %{version}","en":"Current version %{version}","ja":"現在のバージョン %{version}"},
+  "update.automatic": {"zh":"以后自动下载更新，退出时安装","en":"Automatically download future updates and install on quit","ja":"今後の更新を自動でダウンロードし、終了時にインストールする"},
+  "update.skip": {"zh":"跳过此版本","en":"Skip this version","ja":"このバージョンをスキップ"},
+  "update.later": {"zh":"稍后提醒","en":"Remind me later","ja":"後で通知"},
+  "update.download": {"zh":"下载更新","en":"Download update","ja":"更新をダウンロード"},
+  "update.page": {"zh":"前往下载","en":"Open download page","ja":"ダウンロードページを開く"},
+  "update.downloading": {"zh":"正在下载更新…","en":"Downloading update…","ja":"更新をダウンロード中…"},
+  "update.installing": {"zh":"正在安装更新…","en":"Installing update…","ja":"更新をインストール中…"},
+  "update.onQuit": {"zh":"退出时安装","en":"Install on quit","ja":"終了時にインストール"},
+  "update.restart": {"zh":"安装并重启","en":"Install and restart","ja":"インストールして再起動"},
+  "update.failed": {"zh":"更新失败。%{reason}","en":"Update failed. %{reason}","ja":"更新に失敗しました。%{reason}"},
+  "update.openFailed": {"zh":"无法打开下载页面。","en":"Couldn’t open the download page.","ja":"ダウンロードページを開けませんでした。"}
 }

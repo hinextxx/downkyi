@@ -50,6 +50,20 @@ def check_file(entry, base, path):
         raise ValueError(f"Manifest does not match {path}")
 
 
+def numbered_notes(path):
+    """One change per paragraph or list item. Keep wrapped lines in the same item."""
+    changes = path.read_text(encoding="utf-8").partition("### 下载与安装")[0].strip()
+    if not changes:
+        raise ValueError(f"Missing release notes in {path}")
+    marker = r"(?:[-*+]|\d+[.)])[ \t]+"
+    items = re.split(rf"\n(?:[ \t]*\n)+|\n(?={marker})", changes)
+    lines = []
+    for number, item in enumerate(items, start=1):
+        text = re.sub(rf"^{marker}", "", item.strip()).replace("\n", "\n   ")
+        lines.append(f"{number}. {text}")
+    return "\n\n".join(lines)
+
+
 def sign(config, repo, folder, previous):
     version = config["version"]
     base = f"https://github.com/{repo}/releases/download/v{version}"
@@ -63,14 +77,12 @@ def sign(config, repo, folder, previous):
     elif version != "0.3.0":
         raise ValueError("Missing verified previous release for delta updates")
 
-    # No links, tables or installation instructions in the native release notes.
-    notes = Path(f"docs/releases/v{version}.md").read_text(encoding="utf-8").split("### 下载与安装")[0]
+    notes = numbered_notes(Path(f"docs/releases/v{version}.md"))
     localized = {}
     for lang in ("en", "ja"):
         path = Path(f"docs/releases/v{version}.{lang}.md")
         if path.is_file():
-            localized[lang] = path
-            command.extend(["--notes", f"{lang}={path}"])
+            localized[lang] = numbered_notes(path)
     secret = os.environ.pop("NSH_UPDATE_SECRET", "").strip()
     if not secret:
         raise ValueError("Missing NSH_UPDATE_SECRET")
@@ -80,7 +92,11 @@ def sign(config, repo, folder, previous):
         key.write_text(secret, encoding="ascii")
         key.chmod(0o600)
         changes = Path(tmp) / "changes.txt"
-        changes.write_text(notes.strip(), encoding="utf-8")
+        changes.write_text(notes, encoding="utf-8")
+        for lang, text in localized.items():
+            path = Path(tmp) / f"changes.{lang}.md"
+            path.write_text(text, encoding="utf-8")
+            command.extend(["--notes", f"{lang}={path}"])
         subprocess.run([*command, "--key", key, "--notes", changes], check=True)
 
     # NSH also verifies that the signing key matches nsh.json's publicKey.
@@ -90,12 +106,13 @@ def sign(config, repo, folder, previous):
         raise ValueError("Invalid or incomplete signed feed")
     expected = {"latest.json", "latest.json.sig"}
     translations = data.get("localizedNotes", {})
-    if set(translations) != set(localized):
-        raise ValueError("Incorrect languages in signed release notes")
-    for lang in localized:
+    if data.get("notes") != notes or set(translations) != set(localized):
+        raise ValueError("Incorrect default notes or languages in signed release notes")
+    for lang, text in localized.items():
         path = folder / f"notes.{lang}.md"
         entry = translations[lang]
-        if entry["url"] != f"{base}/{path.name}" or entry["sha256"] != digest(path):
+        if (entry["url"] != f"{base}/{path.name}" or entry["sha256"] != digest(path)
+                or path.read_text(encoding="utf-8") != text):
             raise ValueError(f"Incorrect signed release notes for {lang}")
         expected.add(path.name)
     for platform, path in current.items():

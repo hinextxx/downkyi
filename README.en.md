@@ -115,7 +115,7 @@ Captured on macOS with sample titles, accounts and transfer data. Select an imag
   <a href="docs/images/en/player-dark.png"><img src="docs/images/en/player-dark.png" width="84%" alt="Interactive video · Choose a branch offline in your browser"></a>
 </p>
 
-<sub>The update window shows the actual upgrade prompt from v0.6.0 to v0.6.1. The offline player is showing an original sample clip.</sub>
+<sub>The screenshot previews the update dialog introduced in v0.7.1. Once installed, it appears centered the next time an update is available. The offline player shows an original sample clip.</sub>
 
 </details>
 
@@ -202,7 +202,7 @@ Rust handles downloads. The interface uses [NSH](https://github.com/longbridge/n
 
 ## Run from source
 
-On macOS, install Xcode Command Line Tools, a stable toolchain that supports Rust 2024 and [NSH 0.11.1](https://github.com/longbridge/nsh/releases/tag/v0.11.1).
+On macOS, install Xcode Command Line Tools, a stable toolchain that supports Rust 2024 and [NSH 0.12.0](https://github.com/longbridge/nsh/releases/tag/v0.12.0).
 
 ```sh
 git clone \

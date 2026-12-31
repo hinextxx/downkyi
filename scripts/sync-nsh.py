@@ -17,7 +17,8 @@ def sync(installed):
     cargo = Path("Cargo.toml")
     build = Path(".github/workflows/build.yml")
     publish = Path(".github/workflows/release.yml")
-    docs = [Path("README.md"), Path("docs/development.md"), Path("THIRD-PARTY-NOTICES.md")]
+    docs = [Path(name) for name in ("README.md", "README.en.md", "README.ja.md",
+                                    "docs/development.md", "THIRD-PARTY-NOTICES.md")]
     files = [cargo, build, publish, *docs]
     original = {p: p.read_bytes() for p in files}
     current = re.search(rb'^nsh-core = "=(\d+\.\d+\.\d+)"', original[cargo], re.M)[1].decode()

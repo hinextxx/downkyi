@@ -171,7 +171,7 @@ export function TaskWorkspace(props: {
             <If when={task().phase === "downloading" && task().speed > 0 && (!task().total || task().received < task().total)}>
               <Text class="text-muted-foreground text-xs">{speedText(task())}</Text>
             </If>
-            <If when={task().total > 0}><DownloadProgress title={task().title} received={task().received} total={task().total} /></If>
+            <If when={task().total > 0}><DownloadProgress label={t("task.progress", { title: task().title })} received={task().received} total={task().total} /></If>
             <If when={task().error}><Text class="text-destructive text-xs" style={{ numberOfLines: 1 }}>{coreText(task().error)}</Text></If>
           </View>
           <View class={locale() === "zh-CN" ? "w-16" : "w-24"}>

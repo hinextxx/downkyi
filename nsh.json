@@ -1,8 +1,8 @@
 {
   "name": "DownKyi",
   "id": "app.downkyi.native",
-  "version": "0.7.0",
-  "build": 9,
+  "version": "0.7.1",
+  "build": 10,
   "updater": {
     "github": "hinextxx/downkyi",
     "publicKey": "tHXjWrxMhD8BEEAfzaFs8G2016YZOK85lURyP6vkS+o="

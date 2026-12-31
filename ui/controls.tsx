@@ -78,9 +78,9 @@ export function NavItem(props: { label: string; selected: boolean; onPress: () =
   </Tab>;
 }
 
-export function DownloadProgress(props: { title: string; received: number; total: number }) {
+export function DownloadProgress(props: { label: string; received: number; total: number }) {
   return <Progress value={props.total > 0 ? props.received / props.total * 100 : 0}
-    accessibilityLabel={t("task.progress", { title: props.title })}
+    accessibilityLabel={props.label}
     trackClass="h-1 rounded-sm overflow-hidden bg-muted" indicatorClass="h-full bg-primary" />;
 }
 
