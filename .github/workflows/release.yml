@@ -124,7 +124,11 @@ jobs:
       - name: Publish the verified assets
         shell: bash
         run: |
-          cp "docs/releases/$TAG.md" release.md
+          # Use the same numbered changes as the signed in-app update.
+          jq -er '.notes | select(type == "string" and length > 0)' updates/latest.json > release.md
+          grep -Fxq '### 下载与安装' "docs/releases/$TAG.md"
+          echo >> release.md
+          sed -n '/^### 下载与安装$/,$p' "docs/releases/$TAG.md" >> release.md
           echo >> release.md
           echo "[构建记录](https://github.com/$GH_REPO/actions/runs/$BUILD_RUN) · [源代码](https://github.com/$GH_REPO/tree/$BUILD_SHA)" >> release.md
           read -ra archives <<< "$ARCHIVES"
