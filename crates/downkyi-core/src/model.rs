@@ -322,6 +322,7 @@ impl Task {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Settings {
+    pub proxy: crate::network::Route,
     pub naming_template: String,
     pub defaults: ContentSelection,
     pub preferred_quality: u32,
@@ -347,6 +348,7 @@ fn enabled() -> bool {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            proxy: Default::default(),
             output_dir: std::env::var_os("DOWNKYI_OUTPUT_DIR")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| data_dir().join("Media")),

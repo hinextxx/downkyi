@@ -1,6 +1,6 @@
 import { coreText } from "./messages";
 import { t } from "nsh/i18n";
-import { createMotion, signal, Text, View, type JSX } from "nsh";
+import { createMotion, signal, Text, View, type InputRef, type JSX } from "nsh";
 import { Progress, Select, Tab, Tabs } from "nsh/base";
 import { Button } from "shadcn-nsh/button";
 import { Checkbox } from "shadcn-nsh/checkbox";
@@ -18,10 +18,10 @@ export function Action(props: { label: string; onPress: () => void; disabled?: b
   </Button>;
 }
 
-export function Field(props: { label: string; value: string; onChange: (value: string) => void; placeholder?: string; masked?: boolean; multiline?: boolean; onSubmit?: () => void; testID?: string; disabled?: boolean }) {
+export function Field(props: { inputRef?: (ref: InputRef) => void; label: string; value: string; onChange: (value: string) => void; placeholder?: string; masked?: boolean; multiline?: boolean; onSubmit?: () => void; testID?: string; disabled?: boolean }) {
   return <View class="gap-2">
     <Text class="text-foreground text-sm">{props.label}</Text>
-    <Input value={props.value} accessibilityLabel={props.label} testID={props.testID} disabled={props.disabled}
+    <Input ref={props.inputRef} value={props.value} accessibilityLabel={props.label} testID={props.testID} disabled={props.disabled}
       placeholder={props.placeholder} masked={props.masked} multiline={props.multiline}
       onValueChange={(value) => props.onChange(value)} onSubmit={props.onSubmit} />
   </View>;

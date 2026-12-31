@@ -4,7 +4,7 @@ import { AlertDialog } from "nsh/base";
 import { promptForUpdate, shellInfo } from "nsh/updater";
 import { UpdatePromptUi, type UpdateOffer } from "downkyi/native";
 import { draft } from "./new-download";
-import { error, ready, snapshot, toolBusy } from "./state";
+import { error, queueBusy, ready, snapshot, toolBusy } from "./state";
 
 export const installedVersion = shellInfo().version;
 export const updateOffer = signal<UpdateOffer | null>(null);
@@ -13,8 +13,7 @@ export const checking = () => check() === "checking";
 export const deferred = () => check() === "manual";
 
 export function downloadsBusy() {
-  return draft.stage() === "enqueueing" || draft.preparing() > 0 || !!snapshot()?.tasks.some((task) =>
-    ["queued", "downloading", "pausing"].includes(task.phase));
+  return draft.stage() === "enqueueing" || draft.preparing() > 0 || queueBusy();
 }
 
 // Own this effect at the application root, so navigation never repeats the check.

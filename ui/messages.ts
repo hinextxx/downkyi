@@ -33,7 +33,7 @@ export function coreText(source: string): string {
   const value = source.replace(/^Error: /, "");
   // Drafts survive navigation. Resolve their own validation keys only when displayed.
   switch (value) {
-    case "new.noVideo": case "new.noAudio": case "new.missing": case "new.noEpisodes": return t(value);
+    case "new.noVideo": case "new.noAudio": case "new.emptyClipboard": case "new.clipboardError": case "new.missing": case "new.noEpisodes": return t(value);
   }
   if (!value || t("app.locale") === "zh-CN" || !/[\u4e00-\u9fff]/.test(value)) return value;
   if (value.includes("\n")) return value.split("\n").map(coreText).join("\n");
@@ -41,7 +41,7 @@ export function coreText(source: string): string {
   const segment = value.match(/^正在准备剧情片段 (\d+) \/ (\d+)$/);
   if (segment) return t("feedback.segment", { index: segment[1], total: segment[2] });
   const missing = value.match(/^已输出可用内容；无(.+)$/);
-  if (missing) return t("feedback.missing", { items: missing[1].split("、").map(message).join(t("app.locale") === "ja" ? "、" : ", ") });
+  if (missing) return t("feedback.missing", { items: missing[1].split("、").map(message).join(t("app.locale") !== "en" ? "、" : ", ") });
   const advice = value.match(/^(.+)。(请[^。]+。)$/);
   if (advice && message(advice[2]) !== advice[2]) return t("feedback.advice", { message: coreText(advice[1]), advice: message(advice[2]) });
   const api = value.match(/^Bilibili 返回错误 (-?\d+)：(.+)$/);

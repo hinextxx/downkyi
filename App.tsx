@@ -3,14 +3,14 @@ import { t } from "nsh/i18n";
 import { cleanup, effect, keymap, mount, signal, Text, View } from "nsh";
 import { Application, Menu, currentWindow, isAvailable } from "nsh/desktop";
 import { Action, ErrorMessage } from "./ui/controls";
-import { backend, error, ready, refresh, snapshot } from "./ui/state";
+import { backend, error, pollProgress, ready, refresh, snapshot } from "./ui/state";
 import { createWorkspace, NewDownload, Sidebar } from "./ui/new-download";
 import { TasksPage } from "./ui/tasks";
 import { ToolboxPage } from "./ui/toolbox";
 import { SettingsPage } from "./ui/settings";
 import { AccountPage } from "./ui/account";
-import { flushPreferences, restorePreferences } from "./ui/preferences";
-import { downloadsBusy, installedVersion, requestUpdate, updateOffer, watchUpdates } from "./ui/updates";
+import { flushPreferences, restorePreferences, watchRegionalLanguage } from "./ui/preferences";
+import { installedVersion, requestUpdate, updateOffer, watchUpdates } from "./ui/updates";
 import { UpdateDialog } from "./ui/update-dialog";
 
 function App() {
@@ -48,12 +48,12 @@ function App() {
     try { await shutdown(); Application.quit(); }
     catch (cause) { error.set(String(cause)); stopping = undefined; quitting = false; Application.cancelQuitRequest(); }
   }
+  watchRegionalLanguage();
   void initialize();
   const timer = setInterval(() => {
     if (!ready() || refreshing || disposed || quitting) return;
-    if (!downloadsBusy()) return;
     refreshing = true;
-    void refresh()
+    void pollProgress()
       .catch((cause) => { if (!disposed) error.set(String(cause)); }).finally(() => { refreshing = false; });
   }, 500);
   cleanup(() => { disposed = true; clearInterval(timer); });
@@ -80,7 +80,7 @@ function App() {
     <View class="flex-1 min-w-0 min-h-0 p-6 gap-4">
       <ErrorMessage text={error()} />
       <If when={ready()} else={<View class="gap-3"><Text class="text-muted-foreground">{t("app.restoring")}</Text><If when={error()}><Action label={t("app.retry")} onPress={() => { void initialize(); }} /></If></View>}>
-        <If when={page() === "tasks"}><TasksPage /></If>
+        <If when={page() === "tasks"}><TasksPage blocked={!!updateOffer()} /></If>
         <NewDownload workspace={workspace} session={snapshot()?.session} settings={snapshot()?.settings} />
         <If when={page() === "tools"}><ToolboxPage /></If>
         <If when={page() === "settings"}><SettingsPage /></If>

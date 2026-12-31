@@ -1,6 +1,6 @@
 import { t } from "nsh/i18n";
 import { coreText, qualityChanged } from "./messages";
-import { Text, View, signal } from "nsh";
+import { Clipboard, Text, View, cleanup, signal } from "nsh";
 import type { ContentView, LibraryItem, LibraryTarget, PreparedView, Selection, SettingsView } from "downkyi/native";
 import { Action, Check, ErrorMessage, Field, Section } from "./controls";
 import { OutputOptions, defaultOutput, hasOutput, preferredVideo, type VideoDefaults } from "./download-options";
@@ -214,6 +214,23 @@ export function NewDownloadForm(props: { api: DownloadApi; draft?: DownloadDraft
   function changeAddress(value: string) {
     replaceInput(draft, value);
   }
+  const pasting = signal(false);
+  let disposed = false;
+  cleanup(() => { disposed = true; });
+  async function pasteAndResolve() {
+    if (pasting() || draft.stage() !== "idle") return;
+    const token = draft.generation;
+    pasting.set(true);
+    try {
+      const value = (await Clipboard.readText()).trim();
+      if (disposed || token !== draft.generation) return;
+      if (!value) { draft.failure.set("new.emptyClipboard"); return; }
+      changeAddress(value);
+      await resolve();
+    } catch {
+      if (!disposed && token === draft.generation) draft.failure.set("new.clipboardError");
+    } finally { if (!disposed) pasting.set(false); }
+  }
   async function resolve() {
     if (draft.stage() !== "idle") return;
     const input = draft.address().trim();
@@ -311,6 +328,7 @@ export function NewDownloadForm(props: { api: DownloadApi; draft?: DownloadDraft
       <View class="flex-row items-end gap-3">
         <View class="flex-1"><Field label={t("new.address")} value={draft.address()} onChange={changeAddress}
           placeholder={t("new.paste")} onSubmit={() => { void resolve(); }} testID="content-address" /></View>
+        <Action label={t("new.pasteResolve")} disabled={pasting() || draft.stage() !== "idle"} onPress={() => { void pasteAndResolve(); }} />
         <Action label={draft.stage() === "resolving" ? t("new.resolving") : t("new.resolve")} disabled={draft.stage() !== "idle"} onPress={() => { void resolve(); }} />
       </View>
     </Section>}>

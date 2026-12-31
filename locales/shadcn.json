@@ -1,6 +1,6 @@
 {
   "_version": 2,
-  "ui.select.placeholder": {"zh":"请选择","en":"Select","ja":"選択してください"},
-  "ui.clear": {"zh":"清除","en":"Clear","ja":"クリア"},
-  "ui.noResults": {"zh":"无匹配结果","en":"No results","ja":"該当なし"}
+  "ui.select.placeholder": {"zh":"请选择","en":"Select","ja":"選択してください","zh-Hant":"請選擇"},
+  "ui.clear": {"zh":"清除","en":"Clear","ja":"クリア","zh-Hant":"清除"},
+  "ui.noResults": {"zh":"无匹配结果","en":"No results","ja":"該当なし","zh-Hant":"無符合結果"}
 }

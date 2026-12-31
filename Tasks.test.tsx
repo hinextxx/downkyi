@@ -12,6 +12,8 @@ test("pauses, starts and retries individual tasks with inline directory and remo
   expect(app.texts()).toContain("start:1 · 批量调用 0");
   await app.press("label:重试：03 失败");
   expect(app.texts()).toContain("retry:3 · 批量调用 0");
+  await app.press("label:定位文件：04 已完成");
+  expect(app.texts()).toContain("reveal:/downloads/示例视频/04.mp4 · 批量调用 0");
   await app.press("label:打开目录：04 已完成");
   expect(app.texts()).toContain("open:/downloads/示例视频 · 批量调用 0");
   app.onDialog(() => "取消");
@@ -82,4 +84,16 @@ test("uses Japanese for stored task status, actions and confirmations", async ()
   await app.press("label:04 已完成 を削除");
   expect(app.dialogs()[0].message).toContain("ダウンロード済みのファイルは残ります。");
   expect(app.texts()).toContain("04 已完成");
+});
+
+test("updates only live progress and focuses and selects the search query with Find", async () => {
+  const app = await open("./tests/fixtures/task-workspace.tsx", { platform: "macos", locale: "zh-CN", width: 1100, height: 760 });
+  await app.type("id:task-search", "下载中");
+  await app.press("接收进度");
+  expect(app.texts().map((text) => text.replaceAll("\u00a0", " "))).toContain("正在下载媒体 · 75% · 48.0 MB / 64.0 MB");
+  expect(app.texts()).toContain("1.0 MB/s · 剩余 00:16");
+  await app.keyboard.press("mod+f");
+  await app.keyboard.press("backspace");
+  expect(app.value("id:task-search")).toBe("");
+  await app.waitFor("04 已完成");
 });

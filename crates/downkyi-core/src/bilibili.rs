@@ -1,4 +1,8 @@
-use crate::{Error, Result, model::*};
+use crate::{
+    Error, Result,
+    model::*,
+    network::{Clients, Route},
+};
 use md5::{Digest, Md5};
 use regex::Regex;
 use reqwest::cookie::{CookieStore, Jar};
@@ -9,7 +13,6 @@ use std::{collections::BTreeMap, sync::Arc, time::Duration};
 use tokio::sync::{Mutex, RwLock};
 use url::Url;
 
-const USER_AGENT: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 const MIXIN: [usize; 64] = [
     46, 47, 18, 2, 53, 8, 23, 32, 15, 50, 10, 31, 58, 3, 45, 35, 27, 43, 5, 49, 33, 9, 42, 19, 29,
     28, 14, 39, 12, 38, 41, 13, 37, 48, 7, 16, 24, 55, 40, 61, 26, 17, 0, 1, 60, 51, 30, 4, 22, 25,
@@ -152,7 +155,7 @@ pub fn sign_wbi(
 
 #[derive(Clone)]
 pub struct Bilibili {
-    client: Client,
+    clients: Arc<std::sync::RwLock<Clients>>,
     cookie: Arc<RwLock<String>>,
     keys: Arc<Mutex<Option<(String, String)>>>,
     qr_sessions: Arc<Mutex<BTreeMap<String, LoginSession>>>,
@@ -331,14 +334,11 @@ fn required_data(value: Value) -> Result<Value> {
 
 impl Bilibili {
     pub fn new(cookie: String) -> Result<Self> {
-        let client = Client::builder()
-            .user_agent(USER_AGENT)
-            .redirect(reqwest::redirect::Policy::none())
-            .connect_timeout(Duration::from_secs(15))
-            .timeout(Duration::from_secs(40))
-            .build()?;
+        Self::with_route(cookie, &Route::default())
+    }
+    pub(crate) fn with_route(cookie: String, route: &Route) -> Result<Self> {
         Ok(Self {
-            client,
+            clients: Arc::new(std::sync::RwLock::new(Clients::new(route)?)),
             cookie: Arc::new(RwLock::new(cookie)),
             keys: Arc::new(Mutex::new(None)),
             qr_sessions: Arc::new(Mutex::new(BTreeMap::new())),
@@ -350,7 +350,7 @@ impl Bilibili {
             return Err(Error::Invalid("拒绝向非 Bilibili 地址发送账号凭据".into()));
         }
         let mut request = self
-            .client
+            .api_client()
             .get(parsed)
             .header("Referer", "https://www.bilibili.com/");
         if !cookie.is_empty() {
@@ -464,13 +464,8 @@ impl Bilibili {
     }
     pub async fn begin_qr(&self) -> Result<QrLogin> {
         let jar = Arc::new(Jar::default());
-        let client = Client::builder()
-            .user_agent(USER_AGENT)
-            .redirect(reqwest::redirect::Policy::none())
-            .connect_timeout(Duration::from_secs(15))
-            .timeout(Duration::from_secs(40))
-            .cookie_provider(jar.clone())
-            .build()?;
+        let route = self.clients.read().unwrap().route.clone();
+        let client = route.api()?.cookie_provider(jar.clone()).build()?;
         let response = client
             .get("https://passport.bilibili.com/x/passport-login/web/qrcode/generate")
             .send()
@@ -540,7 +535,7 @@ impl Bilibili {
             ) {
                 Url::parse(&format!("https://www.bilibili.com/video/{id}")).unwrap()
             } else {
-                let response = self.client.get(short).send().await?;
+                let response = self.api_client().get(short).send().await?;
                 let location = response
                     .headers()
                     .get("location")
@@ -765,7 +760,12 @@ impl Bilibili {
             return Err(Error::Invalid("资源必须使用 HTTPS".into()));
         }
         // CDN resources never inherit the API client's credentials.
-        let response = self.client.get(url).send().await?.error_for_status()?;
+        let response = self
+            .api_client()
+            .get(url)
+            .send()
+            .await?
+            .error_for_status()?;
         Ok(serde_json::from_slice(
             &bounded_bytes(response, 16 * 1024 * 1024).await?,
         )?)
@@ -790,8 +790,14 @@ impl Bilibili {
             other => other,
         }
     }
+    pub(crate) fn replace_clients(&self, clients: Clients) {
+        *self.clients.write().unwrap() = clients;
+    }
+    fn api_client(&self) -> Client {
+        self.clients.read().unwrap().api.clone()
+    }
     pub fn transfer_client(&self) -> Client {
-        self.client.clone()
+        self.clients.read().unwrap().media.clone()
     }
 }
 

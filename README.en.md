@@ -33,11 +33,12 @@
 | **Native desktop UI** | [NSH](https://github.com/longbridge/nsh) uses native controls and refreshes progress as needed to keep the interface responsive during batch downloads. |
 | **Personal library** | Sign in to browse Favorites, Watch later, History and Following. You can also paste a link to a creator’s profile or a favorites folder. |
 | **Batch selection** | Choose a quality and codec for an entire series or adjust individual episodes. Supports videos, series and courses, with AVC, HEVC and AV1 options. |
-| **Transfer controls** | Resume interrupted transfers, set global and per-download speed limits, and pause, resume or retry downloads individually or in batches. The app adjusts connection counts automatically. |
+| **Transfer controls** | Resume interrupted transfers, set global and per-download speed limits, and pause, resume or retry downloads individually or in batches. Connection counts adjust automatically. Only active rows need progress updates. |
 | **Media and extras** | Save DASH or DURL media, audio-only files, SRT subtitles and danmaku in XML or ASS. Embed cover art in MP4 files and play interactive stories offline. |
 | **Organized files** | Group episodes by title or customize folders and filenames. DownKyi pads episode numbers and adds a suffix to duplicate names. Save NFO metadata with the media or on its own. |
 | **Local toolbox** | Inspect media, extract audio, split or merge tracks, switch between MP4 and MKV containers and convert BV and AV IDs offline. |
-| **Themes and languages** | Use platform-specific controls, follow the system appearance or pick light or dark mode. Switch between Simplified Chinese, English and Japanese. |
+| **Network proxy** | In **Settings → Transfers**, use system settings, connect directly or test a custom HTTP, HTTPS, SOCKS5 or SOCKS5H proxy before saving. |
+| **Themes and languages** | Use platform-specific controls, follow the system appearance or pick light or dark mode. Switch between Simplified Chinese, Traditional Chinese, English and Japanese. |
 | **Tools and updates** | FFmpeg and ffprobe come with the app. DownKyi checks the update signature, prefers a smaller delta when available and can install the update when you quit. |
 
 <a name="gallery"></a>
@@ -97,8 +98,8 @@ Captured on macOS with sample titles, accounts and transfer data. Select an imag
     <td width="50%" align="center"><strong>Download defaults · Media and extras</strong><br>
       <a href="docs/images/en/defaults-dark.png"><img src="docs/images/en/defaults-dark.png" width="100%" alt="Download defaults · Media and extras"></a>
     </td>
-    <td width="50%" align="center"><strong>Transfers · Connections and speed limits</strong><br>
-      <a href="docs/images/en/network-light.png"><img src="docs/images/en/network-light.png" width="100%" alt="Transfers · Connections and speed limits"></a>
+    <td width="50%" align="center"><strong>Transfers · Proxy, connections and speed limits</strong><br>
+      <a href="docs/images/en/network-light.png"><img src="docs/images/en/network-light.png" width="100%" alt="Transfers · Proxy, connections and speed limits"></a>
     </td>
   </tr>
   <tr>
@@ -137,9 +138,11 @@ Choose one file from the [latest release](https://github.com/hinextxx/downkyi/re
 
 ## Quick start
 
-1. Open **New download**, paste a video, series or course link, or enter a BV or av ID. Select **Get details**.
+1. Open **New download**, paste a video, series or course link, or enter a BV or av ID. Select **Get details**. For a link on the clipboard, select **Paste and resolve**.
 2. Pick the episodes and files you want. Choose a quality and codec under **All episodes**, then adjust individual episodes if needed.
-3. Select **Add to downloads**. In **Downloads**, you can check progress, pause, resume, retry or open the output folder.
+3. Select **Add to downloads**. In **Downloads**, press `⌘F` on macOS or `Ctrl+F` on Windows and Linux to search. Select **Reveal** to locate a finished file in your file manager.
+
+Saved proxy settings apply to Bilibili sign-in, link resolution and new downloads. Include a port, as in `http://127.0.0.1:7890`. Proxy authentication is unsupported. Pause and resume active downloads to switch. NSH manages app updates separately.
 
 **Download from your library.** Sign in under **Bilibili account**, open a list, select videos and click **Choose parts & quality**. Filtering and selection apply to the current page. Changing pages clears your selection. If you select one History item, DownKyi preselects the part or episode you watched.
 

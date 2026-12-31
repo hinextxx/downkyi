@@ -13,7 +13,10 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, HashMap},
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicU32, Ordering},
+    },
     time::Duration,
 };
 use tokio::{
@@ -34,6 +37,7 @@ pub struct PreparedPage {
 #[serde(rename_all = "camelCase")]
 pub struct Snapshot<T = Task> {
     pub tasks: Vec<T>,
+    pub revision: u32,
     pub settings: Settings,
     pub session: Session,
 }
@@ -72,6 +76,7 @@ pub struct Engine {
     tool: Mutex<Option<CancellationToken>>,
     store: Mutex<Store>,
     tasks: Arc<RwLock<BTreeMap<String, Task>>>,
+    revision: AtomicU32,
     settings: RwLock<Settings>,
     session: RwLock<Session>,
     account: String,
@@ -124,7 +129,7 @@ impl Engine {
         } else {
             String::new()
         };
-        let bilibili = Bilibili::new(cookie)?;
+        let bilibili = Bilibili::with_route(cookie, &settings.proxy)?;
         let mut tasks = BTreeMap::new();
         for mut task in store.list().await? {
             if uuid::Uuid::parse_str(&task.id).is_err() {
@@ -157,6 +162,7 @@ impl Engine {
             tool: Mutex::new(None),
             store: Mutex::new(store),
             tasks: Arc::new(RwLock::new(tasks)),
+            revision: AtomicU32::new(0),
             settings: RwLock::new(settings),
             session: RwLock::new(session),
             account,
@@ -188,21 +194,53 @@ impl Engine {
 
     /// Polling a list should not copy playlists, staging paths and file manifests.
     pub async fn project<T>(&self, project: impl Fn(&Task) -> T) -> Snapshot<T> {
-        let tasks = {
+        let (tasks, revision) = {
             let store = self.tasks.read().await;
             let mut rows: Vec<_> = store
                 .values()
                 .filter(|t| t.phase != Phase::Deleted)
                 .collect();
             rows.sort_by_key(|t| std::cmp::Reverse(t.created_at));
-            rows.into_iter().map(project).collect()
+            (
+                rows.into_iter().map(project).collect(),
+                self.revision.load(Ordering::Relaxed),
+            )
         };
         Snapshot {
+            revision,
             tasks,
             settings: self.settings.read().await.clone(),
             session: self.session.read().await.clone(),
         }
     }
+    // The task lock also protects the revision. Only durable changes invalidate
+    // the list, so progress polling can look up just the active IDs.
+    async fn replace_task(&self, task: &Task) {
+        let mut tasks = self.tasks.write().await;
+        tasks.insert(task.id.clone(), task.clone());
+        self.revision.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub async fn progress<T>(
+        &self,
+        revision: u32,
+        ids: &[String],
+        project: impl Fn(&Task) -> T,
+    ) -> Option<Vec<T>> {
+        let tasks = self.tasks.read().await;
+        if self.revision.load(Ordering::Relaxed) != revision {
+            return None;
+        }
+        ids.iter()
+            .map(|id| {
+                tasks
+                    .get(id)
+                    .filter(|t| t.phase == Phase::Downloading)
+                    .map(&project)
+            })
+            .collect()
+    }
+
     async fn change(&self, id: &str, edit: impl FnOnce(&mut Task) -> Result<()>) -> Result<Task> {
         let store = self.store.lock().await;
         let mut candidate = self
@@ -220,10 +258,7 @@ impl Engine {
         } else {
             store.save(&mut candidate).await?;
         }
-        self.tasks
-            .write()
-            .await
-            .insert(id.into(), candidate.clone());
+        self.replace_task(&candidate).await;
         if previous != candidate.phase {
             self.diagnostics.record(candidate.phase.as_str(), None);
         }
@@ -403,10 +438,7 @@ impl Engine {
             let store = self.store.lock().await;
             self.diagnostics
                 .observe("admit", store.admit(&mut task).await)?;
-            self.tasks
-                .write()
-                .await
-                .insert(task.id.clone(), task.clone());
+            self.replace_task(&task).await;
         }
         // Handoff belongs to the committed operation, not to the screen's lifetime.
         self.schedule(task.id.clone()).await;
@@ -651,7 +683,16 @@ impl Engine {
         {
             return Err(Error::Invalid("下载偏好无效".into()));
         }
-        self.store.lock().await.set("settings", &settings).await?;
+        let store = self.store.lock().await;
+        // Re-read the OS configuration on explicit save, even if the mode stayed the same.
+        let clients = (settings.proxy == crate::network::Route::System
+            || self.settings.read().await.proxy != settings.proxy)
+            .then(|| crate::network::Clients::new(&settings.proxy))
+            .transpose()?;
+        store.set("settings", &settings).await?;
+        if let Some(clients) = clients {
+            self.bilibili.replace_clients(clients);
+        }
         self.bandwidth
             .set(settings.global_limit, settings.task_limit);
         *self.settings.write().await = settings;
@@ -674,7 +715,7 @@ impl Engine {
     }
     pub async fn set_language(&self, language: &str) -> Result<()> {
         let _operation = self.operation().await?;
-        if !matches!(language, "system" | "zh" | "en" | "ja") {
+        if !matches!(language, "system" | "zh" | "zh-Hant" | "en" | "ja") {
             return Err(Error::Invalid("不支持的语言".into()));
         }
         self.store.lock().await.set("language", &language).await
@@ -965,7 +1006,7 @@ impl Engine {
                 if !artifacts::valid(&path).await? {
                     self.stage(id, "正在下载封面").await;
                     let url = crate::bilibili::secure_resource_url(&plan.page.cover)?;
-                    let client = transfer::client()?;
+                    let client = self.bilibili.transfer_client();
                     let fetch = || async {
                         let response = transfer::get(&client, &url, None, "").await?;
                         crate::bilibili::bounded_bytes(response, 20 * 1024 * 1024).await
@@ -1262,7 +1303,7 @@ impl Engine {
                 }
             },
         );
-        let client = transfer::client()?;
+        let client = self.bilibili.transfer_client();
         let group = cancel.child_token();
         let download = |slot: usize| {
             let (index, kind, path) = pending[slot];

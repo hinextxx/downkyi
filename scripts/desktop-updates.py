@@ -79,7 +79,7 @@ def sign(config, repo, folder, previous):
 
     notes = numbered_notes(Path(f"docs/releases/v{version}.md"))
     localized = {}
-    for lang in ("en", "ja"):
+    for lang in ("en", "ja", "zh-Hant"):
         path = Path(f"docs/releases/v{version}.{lang}.md")
         if path.is_file():
             localized[lang] = numbered_notes(path)

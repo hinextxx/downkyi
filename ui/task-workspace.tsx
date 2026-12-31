@@ -1,8 +1,8 @@
 import { t } from "nsh/i18n";
 import { coreText } from "./messages";
-import { List, Text, View, computed, signal } from "nsh";
+import { List, Text, View, computed, keymap, signal, type InputRef } from "nsh";
 import { AlertDialog } from "nsh/base";
-import type { BatchResultView, TaskView } from "downkyi/native";
+import type { BatchResultView, ProgressView, TaskView } from "downkyi/native";
 import { Action, Check, Choice, DownloadProgress, ErrorMessage, Field, Section } from "./controls";
 import { bytes } from "./format";
 
@@ -17,7 +17,7 @@ function phaseName(phase: string) {
 const canPause = (task: TaskView) => task.phase === "queued" || task.phase === "downloading";
 const errorText = (cause: unknown) => String(cause).replace(/^Error: /, "");
 
-function progressText(task: TaskView) {
+function progressText(task: ProgressView) {
   const status = coreText(task.status);
   if (task.total <= 0) return status;
   const percent = Math.min(100, Math.floor(task.received / task.total * 100));
@@ -26,7 +26,7 @@ function progressText(task: TaskView) {
   return `${status} · ${percent}% · ${sizes}`;
 }
 
-function speedText(task: TaskView) {
+function speedText(task: ProgressView) {
   const rate = bytes(task.speed) + "/s";
   if (task.total <= task.received) return rate;
   const seconds = Math.ceil((task.total - task.received) / task.speed);
@@ -47,6 +47,10 @@ function toggleKey(old: Set<string>, key: string) {
 /** Compact task controls; Rust owns durable state, this view owns filters and pending commands. */
 export function TaskWorkspace(props: {
   tasks: TaskView[];
+  progress?: ReadonlyMap<string, ProgressView>;
+  blocked?: boolean;
+  onReveal: (file: string) => Promise<void>;
+  onRemoved?: () => Promise<void>;
   view?: ReturnType<typeof createQueueView>;
   onCommand: (command: TaskCommand, id: string) => Promise<void>;
   onBulk: (command: TaskCommand) => Promise<BatchResultView>;
@@ -55,12 +59,19 @@ export function TaskWorkspace(props: {
 }) {
   const { query, filter, collapsed, oldestFirst } = props.view ?? createQueueView();
   const locale = () => t("app.locale");
+  let search: InputRef | undefined;
+  keymap.bind("mod+f", () => {
+    if (props.blocked) return;
+    search?.focus();
+    search?.setSelection(0, query().length);
+  });
+  const live = (task: TaskView) => task.phase === "downloading" ? props.progress?.get(task.id) ?? task : task;
   const pending = signal(new Set<string>()), bulkBusy = signal(false), marked = signal(new Set<string>());
   const failure = signal(""), notice = signal("");
   const tasks = computed(() => {
     const needle = query().trim().toLowerCase();
     const matches = props.tasks.filter((t) => (filter() === "all" || t.phase === filter())
-      && [t.title, t.group, t.groupTitle].some((s) => s.toLowerCase().includes(needle)));
+      && (!needle || [t.title, t.group, t.groupTitle].some((s) => s.toLowerCase().includes(needle))));
     return oldestFirst() ? matches.reverse() : matches;
   });
   const rows = computed(() => {
@@ -96,6 +107,7 @@ export function TaskWorkspace(props: {
         try { await props.onRemove(row.id); }
         catch (cause) { retained.add(row.id); failed.push(row.title + " · " + coreText(errorText(cause))); }
       }
+      if (retained.size < scope.length) await props.onRemoved?.();
       marked.set(retained); notice.set(t("task.removed", { count: scope.length - failed.length })); failure.set(failed.join("\n"));
     } catch (cause) { failure.set(errorText(cause)); }
     finally { bulkBusy.set(false); }
@@ -125,7 +137,7 @@ export function TaskWorkspace(props: {
         description: task.phase === "completed" ? t("task.keepFile") : t("task.removeFiles"),
         actions: [{ id: "cancel", label: t("common.cancel"), role: "cancel" }, { id: "remove", label: t("common.remove"), role: "destructive" }],
       });
-      if (result.action === "remove") await props.onRemove(task.id);
+      if (result.action === "remove") { await props.onRemove(task.id); await props.onRemoved?.(); }
     });
   }
   async function showError(task: TaskView) {
@@ -135,7 +147,7 @@ export function TaskWorkspace(props: {
   return <View class="flex-1 min-h-0 gap-3">
     <Section title={t("nav.tasks")}>
       <View class="flex-row items-end gap-3">
-        <View class="flex-1"><Field label={t("task.search")} value={query()} onChange={(value) => { query.set(value); marked.set(new Set()); }} placeholder={t("task.query")} testID="task-search" /></View>
+        <View class="flex-1"><Field inputRef={(ref) => { search = ref; }} label={t("task.search")} value={query()} onChange={(value) => { query.set(value); marked.set(new Set()); }} placeholder={t("task.query")} testID="task-search" /></View>
         <Choice label={t("task.filter")} value={filter()} onChange={(value) => { filter.set(value); marked.set(new Set()); }} items={[
           { value: "all", title: t("task.all") }, { value: "downloading", title: t("task.downloading") }, { value: "queued", title: t("task.queued") },
           { value: "paused", title: t("task.paused") }, { value: "completed", title: t("task.completed") }, { value: "failed", title: t("task.failed") },
@@ -167,19 +179,29 @@ export function TaskWorkspace(props: {
           <View class="flex-1 min-w-0 gap-1">
             <Check label={task().title} lines={1} checked={marked().has(task().id)} disabled={bulkBusy()}
               onChange={() => marked.update((old) => toggleKey(old, task().id))} />
-            <Text class="text-muted-foreground text-xs" style={{ numberOfLines: task().total > 0 ? 2 : 1 }}>{progressText(task())}</Text>
-            <If when={task().phase === "downloading" && task().speed > 0 && (!task().total || task().received < task().total)}>
-              <Text class="text-muted-foreground text-xs">{speedText(task())}</Text>
+            <Text class="text-muted-foreground text-xs" style={{ numberOfLines: live(task()).total > 0 ? 2 : 1 }}>{progressText(live(task()))}</Text>
+            <If when={task().phase === "downloading" && live(task()).speed > 0 && (!live(task()).total || live(task()).received < live(task()).total)}>
+              <Text class="text-muted-foreground text-xs">{speedText(live(task()))}</Text>
             </If>
-            <If when={task().total > 0}><DownloadProgress label={t("task.progress", { title: task().title })} received={task().received} total={task().total} /></If>
+            <If when={live(task()).total > 0}><DownloadProgress label={t("task.progress", { title: task().title })} received={live(task()).received} total={live(task()).total} /></If>
             <If when={task().error}><Text class="text-destructive text-xs" style={{ numberOfLines: 1 }}>{coreText(task().error)}</Text></If>
           </View>
-          <View class={locale() === "zh-CN" ? "w-16" : "w-24"}>
+          <View class={locale().startsWith("zh") ? "w-16" : "w-24"}>
             <If when={task().phase === "failed"} else={<Text class="text-muted-foreground text-xs">{phaseName(task().phase)}</Text>}>
               <Action label={t("task.failedButton")} size="small" accessibilityLabel={t("task.viewError", { title: task().title })} onPress={() => { void showError(task()); }} />
             </If>
           </View>
-          <View class={locale() === "zh-CN" ? "w-16" : "w-20"}>
+          <View class="w-20">
+            <If when={task().phase === "completed" && task().outputFile}>
+              <Action label={t("task.reveal")} size="small" disabled={disabled(task().id)}
+                accessibilityLabel={t("common.titleDetail", { title: t("task.reveal"), detail: task().title })}
+                onPress={() => {
+                  const row = task(), file = row.outputFile;
+                  if (file) void run(row.id, async () => {
+                    try { await props.onReveal(file); } catch { throw new Error(t("task.revealFailed")); }
+                  });
+                }} />
+            </If>
             <If when={canPause(task()) || task().phase === "paused" || task().phase === "failed" || task().phase === "pausing"}>
               <Action label={task().phase === "failed" ? t("common.retry") : task().phase === "paused" ? t("task.start") : task().phase === "pausing" ? t("task.pausing") : t("task.pause")}
                 accessibilityLabel={t("common.titleDetail", { title: task().phase === "failed" ? t("common.retry") : task().phase === "paused" ? t("task.start") : t("task.pause"), detail: task().title })} size="small"

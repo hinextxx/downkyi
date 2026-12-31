@@ -1,5 +1,5 @@
 //! NSH's typed adapter. Domain rules and persistence stay in the headless core.
-use downkyi_core::{engine::Engine, model};
+use downkyi_core::{engine::Engine, model, network::Route};
 use nsh_core::prelude::*;
 use std::{collections::BTreeMap, sync::Arc};
 
@@ -128,6 +128,21 @@ pub struct PreparedView {
     /// DASH, DURL, or independent artifacts.
     pub transport: String,
 }
+/// Transient download data for a single active row.
+#[non_exhaustive]
+#[derive(Default, JsObject)]
+pub struct ProgressView {
+    /// Stable task identity.
+    pub id: String,
+    /// Current operation.
+    pub status: String,
+    /// Bytes per second.
+    pub speed: f64,
+    /// Bytes transferred.
+    pub received: f64,
+    /// Total bytes, zero when unknown.
+    pub total: f64,
+}
 /// A task's read-only display projection.
 #[non_exhaustive]
 #[derive(Default, JsObject)]
@@ -156,6 +171,8 @@ pub struct TaskView {
     pub quality: u32,
     /// Output directory.
     pub output_dir: String,
+    /// Main published file, when available.
+    pub output_file: Option<String>,
 }
 /// Result of applying a command to all eligible tasks.
 #[non_exhaustive]
@@ -170,6 +187,10 @@ pub struct BatchResultView {
 #[non_exhaustive]
 #[derive(Default, JsObject)]
 pub struct SettingsView {
+    /// System, direct, or a manually selected route.
+    pub proxy_mode: String,
+    /// Explicit proxy address without credentials, empty for other modes.
+    pub proxy_address: String,
     /// Initial output and track selection for new downloads.
     pub defaults: Selection,
     /// Preferred video quality identifier, zero for best.
@@ -255,6 +276,8 @@ pub struct LibraryPageView {
 #[non_exhaustive]
 #[derive(Default, JsObject)]
 pub struct SnapshotView {
+    /// Identity of this task list, excluding transient progress.
+    pub revision: u32,
     /// Persisted tasks with current progress.
     pub tasks: Vec<TaskView>,
     /// Current settings.
@@ -335,6 +358,22 @@ async fn work<T: Send + 'static>(
         .map_err(|_| "后台任务意外结束".to_string())?
         .map_err(|e| e.to_string())
 }
+fn current_speed(t: &model::Task) -> f64 {
+    t.speed
+        .filter(|(last, _)| last.elapsed() < std::time::Duration::from_secs(3))
+        .map_or(0., |(_, rate)| rate as f64)
+}
+
+fn progress_view(t: &model::Task) -> ProgressView {
+    ProgressView {
+        id: t.id.clone(),
+        status: t.status.clone(),
+        speed: current_speed(t),
+        received: t.received as f64,
+        total: t.total as f64,
+    }
+}
+
 fn task_view(t: &model::Task) -> TaskView {
     TaskView {
         id: t.id.clone(),
@@ -348,13 +387,24 @@ fn task_view(t: &model::Task) -> TaskView {
         phase: t.phase.as_str().into(),
         status: t.status.clone(),
         error: t.error.clone(),
-        speed: t
-            .speed
-            .filter(|(last, _)| last.elapsed() < std::time::Duration::from_secs(3))
-            .map_or(0., |(_, rate)| rate as f64),
+        speed: current_speed(t),
         received: t.received as f64,
         total: t.total as f64,
         quality: t.plan.quality,
+        output_file: if t.phase == model::Phase::Completed {
+            let primary = if t.plan.page.kind == "interactive" {
+                t.plan.output_dir.join(&t.plan.stem).join("index.html")
+            } else {
+                t.plan.media_path()
+            };
+            t.published
+                .iter()
+                .find(|p| **p == primary)
+                .or_else(|| t.published.first())
+                .map(|p| p.to_string_lossy().into_owned())
+        } else {
+            None
+        },
         output_dir: if t.plan.page.kind == "interactive" {
             t.plan
                 .output_dir
@@ -369,8 +419,11 @@ fn task_view(t: &model::Task) -> TaskView {
 
 fn projection(s: downkyi_core::engine::Snapshot<TaskView>) -> SnapshotView {
     SnapshotView {
+        revision: s.revision,
         tasks: s.tasks,
         settings: SettingsView {
+            proxy_mode: s.settings.proxy.fields().0.into(),
+            proxy_address: s.settings.proxy.fields().1.into(),
             defaults: s.settings.defaults.into(),
             preferred_quality: s.settings.preferred_quality,
             preferred_codec: s.settings.preferred_codec,
@@ -429,6 +482,15 @@ impl Backend {
         work(async move { Ok(engine.project(task_view).await) })
             .await
             .map(projection)
+    }
+    /// Returns null when task membership or durable state has changed.
+    pub async fn progress(
+        this: Instance<Self>,
+        revision: u32,
+        ids: Vec<String>,
+    ) -> Result<Option<Vec<ProgressView>>, String> {
+        let engine = handle(&this)?;
+        work(async move { Ok(engine.progress(revision, &ids, progress_view).await) }).await
     }
     /// Classify links in Rust using the same URL validation as the media resolver.
     pub async fn library_target(
@@ -595,6 +657,7 @@ impl Backend {
         let e = handle(&this)?;
         work(async move {
             e.save_settings(model::Settings {
+                proxy: Route::parse(&settings.proxy_mode, &settings.proxy_address)?,
                 defaults: settings.defaults.into(),
                 preferred_quality: settings.preferred_quality,
                 preferred_codec: settings.preferred_codec,
@@ -773,6 +836,19 @@ async fn bulk(
 pub struct Desktop;
 #[module]
 impl Desktop {
+    /// Validate an explicit proxy with the same rules as saving.
+    pub fn valid_proxy(address: String) -> bool {
+        Route::parse("custom", &address).is_ok()
+    }
+    /// Probe a draft network setting without the saved login.
+    pub async fn test_proxy(mode: String, address: String) -> Result<u32, String> {
+        work(async move { Route::parse(&mode, &address)?.probe().await }).await
+    }
+    /// Select a published item in the system file manager.
+    pub async fn reveal_file(path: String) -> Result<(), String> {
+        reveal_path(std::path::PathBuf::from(path)).await
+    }
+
     /// Convert a public video identifier locally. An empty string denotes invalid input.
     pub fn convert_id(input: String) -> String {
         downkyi_core::video_id::convert(&input).unwrap_or_default()

@@ -104,14 +104,6 @@ pub async fn complete(target: &Path) -> Result<bool> {
     Ok(size == ledger.total && hash == ledger.complete_digest)
 }
 
-pub fn client() -> Result<Client> {
-    Ok(Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .user_agent("Mozilla/5.0 DownKyiNative/0.1")
-        .connect_timeout(Duration::from_secs(15))
-        .build()?)
-}
-
 /// Follows media redirects without carrying API credentials or allowing HTTPS downgrade.
 pub async fn get(
     client: &Client,
